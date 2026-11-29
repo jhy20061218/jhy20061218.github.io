@@ -45,12 +45,24 @@
       <p class="eyebrow" data-reveal>Diary</p>
       <h1 class="h2" data-reveal>日记</h1>
       <p class="section-head__desc" data-reveal>每天的一点记录。</p>
-
+      <div class="cluster diary-stats" data-reveal>
+        <span class="chip">共 1 篇</span>
+        <span class="chip">连续 1 天</span>
+        <span class="chip">最近 2026-11-29</span>
+      </div>
     </header>
-    <div class="diary-empty glass" data-reveal>
-      <p class="h3">还没有日记</p>
-      <p class="muted">第一篇就从今天开始吧。</p>
-    </div>
+    <section class="diary-month">
+      <h2 class="h3 diary-month__title" data-reveal>2026年11月<span>1 篇</span></h2>
+      <ul class="list glass" data-reveal>
+        <li>
+          <a class="list-item" href="2026-11-29.html">
+            <time class="list-item__meta" datetime="2026-11-29">11-29 周日</time>
+            <span class="list-item__title"><span class="diary-mood">💪</span>剁手之后，开始冲刺期末</span>
+            <svg class="icon"><use href="#i-arrow-right"/></svg>
+          </a>
+        </li>
+      </ul>
+    </section>
   </main>
 
   <script src="../js/main.js"></script>
