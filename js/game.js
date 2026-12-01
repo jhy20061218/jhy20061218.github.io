@@ -1,8 +1,8 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=6';
-import * as sfx from './audio.js?v=6';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=6';
-import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, INSPECT_MS } from './viewmodels.js?v=6';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=7';
+import * as sfx from './audio.js?v=7';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=7';
+import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, INSPECT_MS } from './viewmodels.js?v=7';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -35,8 +35,13 @@ const HIP_FOV = 78;
 const ADS_SPEED = 0.8; // 开镜时移动速度倍率
 const GRAVITY = 22;
 const JUMP_V = 7.6;
-const SEND_MS = 1000 / 15;
-const INTERP_MS = 100;
+const SEND_MS = 1000 / 25; // 位置上报频率（只在有变化时发）
+const KEEPALIVE_MS = 500;
+// 其他玩家的插值延迟：根据快照到达间隔和抖动自动调整（约 45~120ms）
+let interpMs = 70;
+let snapInterval = 33;
+let snapJitter = 5;
+let lastSnapAt = 0;
 const MAX_RANGE = 200;
 
 const $ = (id) => document.getElementById(id);
@@ -65,24 +70,73 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
+// 电影感色调映射：高光不过曝、颜色更自然
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 $('view').appendChild(renderer.domElement);
 
-const SKY = 0x9cc4ec;
+const HORIZON = 0xcfe0f0;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 45, 120);
+scene.background = new THREE.Color(HORIZON);
+scene.fog = new THREE.Fog(HORIZON, 55, 150);
 
-const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
-scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x52603f, 1.0));
-const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+// 渐变天空球
+function makeSky(radius) {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      top: { value: new THREE.Color(0x3f7fd0) },
+      horizon: { value: new THREE.Color(HORIZON) },
+      bottom: { value: new THREE.Color(0x8a9199) },
+      sunDir: { value: new THREE.Vector3(28, 50, 18).normalize() },
+    },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vDir;
+      void main(){
+        float h = vDir.y;
+        vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, bottom, pow(-h, 0.4));
+        float s = max(dot(normalize(vDir), sunDir), 0.0);
+        c += vec3(1.0, 0.92, 0.75) * (pow(s, 600.0) * 4.0 + pow(s, 12.0) * 0.18);
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 16), mat);
+}
+const sky = makeSky(350);
+sky.renderOrder = -1;
+scene.add(sky);
+
+const hemi = new THREE.HemisphereLight(0xdfeaff, 0x5b5f52, 0.55);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
 sun.position.set(28, 50, 18);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 140 });
-sun.shadow.bias = -0.0005;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
 scene.add(sun);
+// 开枪时的枪口闪光照亮周围（平时强度 0，保持常驻避免着色器重编译）
+const muzzleLight = new THREE.PointLight(0xffc27a, 0, 7, 2);
+scene.add(muzzleLight);
+
+// 环境反射：把天空烘成环境贴图，金属（枪、刀）就有真实的反光
+let envTex = null;
+if (!noWebGL) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(makeSky(10));
+  envTex = pmrem.fromScene(envScene, 0.02).texture;
+  scene.environment = envTex;
+  pmrem.dispose();
+}
 
 function canvasTex(size, draw, repeat = 1) {
   const c = document.createElement('canvas');
@@ -96,73 +150,207 @@ function canvasTex(size, draw, repeat = 1) {
   return t;
 }
 
-const floorTex = canvasTex(256, (g, s) => {
-  g.fillStyle = '#6b7380';
-  g.fillRect(0, 0, s, s);
-  for (let i = 0; i < 900; i++) {
-    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${Math.random() * 0.05})`;
-    g.fillRect(Math.random() * s, Math.random() * s, 3, 3);
+function speckle(g, s, n, alpha, size = 3) {
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${Math.random() * alpha})`;
+    const r = Math.random() * size + 0.5;
+    g.fillRect(Math.random() * s, Math.random() * s, r, r);
   }
-  g.strokeStyle = 'rgba(255,255,255,0.18)';
+}
+
+// 地面：2×2 米的水泥地砖，每块颜色略有差别
+const floorTex = canvasTex(512, (g, s) => {
+  const half = s / 2;
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const v = 104 + Math.floor(Math.random() * 16);
+      g.fillStyle = `rgb(${v},${v + 4},${v + 12})`;
+      g.fillRect(tx * half, ty * half, half, half);
+    }
+  }
+  speckle(g, s, 6000, 0.07, 2.5);
+  for (let i = 0; i < 40; i++) { // 污渍
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    const x = Math.random() * s;
+    const y = Math.random() * s;
+    const r = 10 + Math.random() * 40;
+    g.save();
+    g.translate(x, y);
+    g.scale(r, r);
+    gr.addColorStop(0, 'rgba(0,0,0,0.08)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
+  g.strokeStyle = 'rgba(30,32,38,0.55)';
   g.lineWidth = 3;
-  g.strokeRect(0, 0, s, s);
-  g.strokeStyle = 'rgba(255,255,255,0.07)';
-  g.lineWidth = 1;
-  g.strokeRect(s / 2, 0, 0.01, s);
-  g.strokeRect(0, s / 2, s, 0.01);
+  for (const k of [0, half, s]) {
+    g.beginPath(); g.moveTo(k, 0); g.lineTo(k, s); g.stroke();
+    g.beginPath(); g.moveTo(0, k); g.lineTo(s, k); g.stroke();
+  }
 }, ARENA / 2);
 
-const crateTex = canvasTex(128, (g, s) => {
+// 墙面：中性灰的细颗粒 + 浇筑分缝，颜色由材质决定
+const concreteTex = canvasTex(256, (g, s) => {
+  g.fillStyle = '#d8d8d8';
+  g.fillRect(0, 0, s, s);
+  speckle(g, s, 3500, 0.09, 2);
+  g.fillStyle = 'rgba(0,0,0,0.12)';
+  g.fillRect(0, s - 2, s, 2);
+  g.fillRect(s - 2, 0, 2, s);
+  for (const [x, y] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.beginPath(); g.arc(x * s, y * s, 2.5, 0, Math.PI * 2); g.fill();
+  }
+});
+
+const crateTex = canvasTex(256, (g, s) => {
   g.fillStyle = '#b37a3e';
   g.fillRect(0, 0, s, s);
-  for (let y = 0; y < s; y += 16) {
-    g.fillStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.08})`;
-    g.fillRect(0, y, s, 15);
+  for (let y = 0; y < s; y += 32) {
+    g.fillStyle = `rgba(0,0,0,${0.04 + Math.random() * 0.08})`;
+    g.fillRect(0, y, s, 30);
+    g.fillStyle = 'rgba(60,30,10,0.35)';
+    g.fillRect(0, y + 30, s, 2);
+    for (let k = 0; k < 14; k++) { // 木纹
+      g.strokeStyle = `rgba(80,45,15,${Math.random() * 0.25})`;
+      g.beginPath();
+      const yy = y + Math.random() * 30;
+      g.moveTo(0, yy);
+      g.bezierCurveTo(s * 0.3, yy + Math.random() * 6 - 3, s * 0.6, yy + Math.random() * 6 - 3, s, yy);
+      g.stroke();
+    }
   }
   g.strokeStyle = '#6e4520';
-  g.lineWidth = 12;
-  g.strokeRect(6, 6, s - 12, s - 12);
+  g.lineWidth = 22;
+  g.strokeRect(11, 11, s - 22, s - 22);
   g.beginPath();
-  g.moveTo(10, 10);
-  g.lineTo(s - 10, s - 10);
+  g.moveTo(18, 18);
+  g.lineTo(s - 18, s - 18);
   g.stroke();
+  g.fillStyle = '#4b4f55';
+  for (const [x, y] of [[14, 14], [s - 14, 14], [14, s - 14], [s - 14, s - 14]]) {
+    g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+  }
 });
 
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(ARENA * 2, ARENA * 2),
-  new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.95 }),
+  new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.92, envMapIntensity: 0.4 }),
 );
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
+const wallMat = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({
+  color, map: concreteTex, roughness, vertexColors: true, envMapIntensity: 0.45,
+});
 const MATS = {
-  wall: new THREE.MeshStandardMaterial({ color: 0x3d4656, roughness: 0.9 }),
-  platform: new THREE.MeshStandardMaterial({ color: 0xe8e3d9, roughness: 0.8 }),
-  cover: new THREE.MeshStandardMaterial({ color: 0x4f86c6, roughness: 0.7 }),
-  pillar: new THREE.MeshStandardMaterial({ color: 0xd95d39, roughness: 0.7 }),
-  crate: new THREE.MeshStandardMaterial({ map: crateTex, roughness: 0.85 }),
+  wall: wallMat(0x5d6878),
+  platform: wallMat(0xece6da, 0.8),
+  cover: wallMat(0x4f86c6, 0.7),
+  pillar: wallMat(0xd95d39, 0.75),
+  crate: new THREE.MeshStandardMaterial({ map: crateTex, roughness: 0.85, vertexColors: true, envMapIntensity: 0.35 }),
 };
-const edgeMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 });
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 });
 
-for (const bx of BOXES) {
+// 方块的 UV 按世界坐标铺（墙面纹理不会被拉伸），顶点颜色做贴地处的“环境光遮蔽”暗角
+function worldBox(bx) {
   const w = bx.max[0] - bx.min[0];
   const h = bx.max[1] - bx.min[1];
   const d = bx.max[2] - bx.min[2];
   const geo = new THREE.BoxGeometry(w, h, d);
+  geo.translate((bx.min[0] + bx.max[0]) / 2, (bx.min[1] + bx.max[1]) / 2, (bx.min[2] + bx.max[2]) / 2);
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const uv = geo.attributes.uv;
+  const col = new Float32Array(pos.count * 3);
+  const tile = 2;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = Math.abs(nor.getX(i));
+    const ny = Math.abs(nor.getY(i));
+    if (bx.kind !== 'crate') {
+      if (ny > 0.5) uv.setXY(i, x / tile, z / tile);
+      else if (nx > 0.5) uv.setXY(i, z / tile, y / tile);
+      else uv.setXY(i, x / tile, y / tile);
+    }
+    let c = 1;
+    if (ny < 0.5) c = 0.62 + 0.38 * Math.min(1, y / 1.3); // 越靠近地面越暗
+    else if (nor.getY(i) < 0) c = 0.5;
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+
+for (const bx of BOXES) {
+  const geo = worldBox(bx);
   const mesh = new THREE.Mesh(geo, MATS[bx.kind]);
-  mesh.position.set((bx.min[0] + bx.max[0]) / 2, (bx.min[1] + bx.max[1]) / 2, (bx.min[2] + bx.max[2]) / 2);
   mesh.castShadow = bx.kind !== 'wall';
   mesh.receiveShadow = true;
-  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
   scene.add(mesh);
+  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
+}
+
+// 地面上的“接触阴影”：每个方块底部一圈柔和的暗边
+const contactTex = canvasTex(64, (g, s) => {
+  const gr = g.createLinearGradient(0, 0, 0, s);
+  gr.addColorStop(0, 'rgba(0,0,0,0.38)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, s, s);
+});
+contactTex.wrapS = contactTex.wrapT = THREE.ClampToEdgeWrapping;
+const contactMat = new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+for (const bx of BOXES) {
+  if (bx.min[1] > 0.01 || bx.kind === 'wall') continue;
+  const cx = (bx.min[0] + bx.max[0]) / 2;
+  const cz = (bx.min[2] + bx.max[2]) / 2;
+  const w = bx.max[0] - bx.min[0];
+  const d = bx.max[2] - bx.min[2];
+  const band = 0.55;
+  for (const [x, z, len, rot] of [
+    [cx, bx.max[2] + band / 2, w, 0], [cx, bx.min[2] - band / 2, w, Math.PI],
+    [bx.max[0] + band / 2, cz, d, Math.PI / 2], [bx.min[0] - band / 2, cz, d, -Math.PI / 2],
+  ]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, band), contactMat);
+    m.rotation.set(-Math.PI / 2, 0, rot);
+    m.position.set(x, 0.005, z);
+    scene.add(m);
+  }
+}
+
+// 画质：低 / 中 / 高
+const QUALITY = {
+  low: { ratio: 0.8, shadow: 0 },
+  mid: { ratio: 1.25, shadow: 2048 },
+  high: { ratio: 2, shadow: 4096 },
+};
+function applyQuality(q) {
+  const cfg = QUALITY[q] || QUALITY.high;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, cfg.ratio));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  const wantShadow = cfg.shadow > 0;
+  if (renderer.shadowMap.enabled !== wantShadow) {
+    renderer.shadowMap.enabled = wantShadow;
+    scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+  }
+  if (wantShadow && sun.shadow.mapSize.x !== cfg.shadow) {
+    sun.shadow.mapSize.set(cfg.shadow, cfg.shadow);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
 }
 
 // ---------- 第一人称枪模（单独一个场景渲染，避免穿墙） ----------
 const gunScene = new THREE.Scene();
 const gunCamera = new THREE.PerspectiveCamera(60, camera.aspect, 0.01, 10);
-gunScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
-const gunSun = new THREE.DirectionalLight(0xffffff, 1.2);
+gunScene.environment = envTex;
+gunScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.9));
+const gunSun = new THREE.DirectionalLight(0xfff0d8, 1.6);
 gunSun.position.set(1, 2, 1);
 gunScene.add(gunSun);
 
@@ -309,7 +497,14 @@ class Remote {
       while (b.length > 2 && b[1].t <= rt) b.shift();
       const a = b[0];
       const c = b[1];
-      if (c && rt >= a.t) {
+      if (c && rt > c.t) {
+        // 快照来晚了：按最后的速度往前外推一小段（最多 100ms），避免人物卡顿
+        const dtv = Math.max(1, c.t - a.t);
+        const ex = Math.min(rt - c.t, 100) / dtv;
+        this.pos.set(c.x + (c.x - a.x) * ex, c.y, c.z + (c.z - a.z) * ex);
+        this.yaw = c.yaw;
+        this.pitch = c.pitch;
+      } else if (c && rt >= a.t) {
         const k = Math.min(1, (rt - a.t) / Math.max(1, c.t - a.t));
         this.pos.set(a.x + (c.x - a.x) * k, a.y + (c.y - a.y) * k, a.z + (c.z - a.z) * k);
         let dy = c.yaw - a.yaw;
@@ -744,6 +939,8 @@ function tryFire(now) {
   }
   const vm = curVM();
   vm.flash.visible = true;
+  muzzleLight.position.copy(muzzle);
+  muzzleLight.intensity = st.scope || id === 'shotgun' ? 6 : 3.5;
   vm.flash.rotation.z = Math.random() * Math.PI;
   me.kick = 1;
   const kickUp = st.recoil * (0.8 + Math.random() * 0.4);
@@ -978,6 +1175,15 @@ function onMessage(m) {
       break;
     }
     case 'snap':
+      if (lastSnapAt) {
+        const gap = now - lastSnapAt;
+        if (gap < 500) {
+          snapJitter += (Math.abs(gap - snapInterval) - snapJitter) * 0.1;
+          snapInterval += (gap - snapInterval) * 0.1;
+          interpMs = Math.max(45, Math.min(120, snapInterval * 1.5 + snapJitter * 2));
+        }
+      }
+      lastSnapAt = now;
       for (const [id, x, y, z, yaw, pitch, c, w] of m.ps) {
         const r = remotes.get(id);
         if (r) r.push(now, x, y, z, yaw, pitch, c, w);
@@ -1195,6 +1401,15 @@ if (noWebGL) {
 }
 if (LOCAL) window.__fps = { me, remotes, info, onMessage, send, tryFire, meleeAttack, switchSlot, startInspect, autoAim, curWeaponId, loadout, choose, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
 
+let quality = store.get('fps.quality') || 'high';
+if (!QUALITY[quality]) quality = 'high';
+$('quality').value = quality;
+applyQuality(quality);
+$('quality').addEventListener('change', () => {
+  quality = $('quality').value;
+  store.set('fps.quality', quality);
+  applyQuality(quality);
+});
 $('room').addEventListener('input', updateShare);
 $('test-step').addEventListener('click', () => {
   sfx.unlock();
@@ -1462,7 +1677,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   gunCamera.aspect = camera.aspect;
   gunCamera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyQuality(quality);
 });
 
 // ---------- 自瞄（按住 Caps Lock） ----------
@@ -1471,10 +1686,7 @@ const tmpPose = new THREE.Vector3();
 let aimTarget = null;
 function autoAim(dt) {
   aimTarget = null;
-  if (!keys.has('CapsLock') || !me.alive || !locked || chatOpen) {
-    $('aim-ind').hidden = true;
-    return;
-  }
+  if (!keys.has('CapsLock') || !me.alive || !locked || chatOpen) return;
   const eye = camera.position;
   const fx = -Math.sin(me.yaw) * Math.cos(me.pitch);
   const fy = Math.sin(me.pitch);
@@ -1497,8 +1709,6 @@ function autoAim(dt) {
       aimTarget = r;
     }
   }
-  $('aim-ind').hidden = false;
-  $('aim-ind').classList.toggle('on', !!goal);
   if (!goal) return;
   const k = 1 - Math.exp(-dt * 22);
   let dy = goal.yaw - me.yaw;
@@ -1511,6 +1721,7 @@ function autoAim(dt) {
 // ---------- 主循环 ----------
 let last = performance.now();
 let lastSend = 0;
+let lastStateKey = '';
 let lastPing = 0;
 let bob = 0;
 
@@ -1552,8 +1763,14 @@ function frame(now) {
     me.bloom = Math.max(0, me.bloom - 0.05 * (1 / 60));
 
     if (me.alive && now - lastSend >= SEND_MS) {
-      lastSend = now;
-      send({ t: 's', p: [r3(me.pos.x), r3(me.pos.y), r3(me.pos.z)], r: [r3(me.yaw), r3(me.pitch)], c: me.crouch ? 1 : 0, w: curWeaponId() });
+      // 只在位置/朝向/姿势/武器变化时发送，静止时每 0.5 秒发一次保活（省 Cloudflare 免费额度）
+      const state = { t: 's', p: [r3(me.pos.x), r3(me.pos.y), r3(me.pos.z)], r: [r3(me.yaw), r3(me.pitch)], c: me.crouch ? 1 : 0, w: curWeaponId() };
+      const key = JSON.stringify(state);
+      if (key !== lastStateKey || now - lastSend >= KEEPALIVE_MS) {
+        lastSend = now;
+        lastStateKey = key;
+        send(state);
+      }
     }
     if (now - lastPing > 2000) {
       lastPing = now;
@@ -1586,7 +1803,7 @@ function frame(now) {
     $('scope').hidden = !scoped;
     $('crosshair').style.opacity = String(st.slot === 'melee' ? 0.6 : 1 - me.ads);
 
-    const rt = now - INTERP_MS;
+    const rt = now - interpMs;
     for (const r of remotes.values()) r.update(rt, now, frameDt);
 
     // 武器模型：走路晃动 + 后坐力 + 换弹 / 切枪 / 检视 / 挥刀动画
@@ -1625,6 +1842,7 @@ function frame(now) {
     vm.group.position.copy(pos);
     vm.group.rotation.set(rot.x, rot.y, rot.z);
     if (vm.flash && vm.flash.visible && now - me.lastFire > 45) vm.flash.visible = false;
+    if (muzzleLight.intensity && now - me.lastFire > 50) muzzleLight.intensity = 0;
 
     const bar = $('reload-bar');
     bar.classList.toggle('on', reloading);
@@ -1641,6 +1859,7 @@ function frame(now) {
     $('scope').hidden = true;
   }
 
+  sky.position.copy(camera.position);
   updateEffects(now);
   renderer.clear();
   renderer.render(scene, camera);

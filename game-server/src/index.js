@@ -15,7 +15,7 @@ const RESPAWN_MS = 3000;
 const SPAWN_PROTECT_MS = 1500;
 const KILLS_TO_WIN = 20;
 const INTERMISSION_MS = 8000;
-const TICK_MS = 50;
+const TICK_MS = 33; // 30Hz 广播（服务器发出的消息不计入 Cloudflare 请求数）
 const MAX_MSGS_PER_SEC = 60;
 
 // 与客户端 js/map.js 中的 SPAWNS 保持一致：[x, z, yaw]

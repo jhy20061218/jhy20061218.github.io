@@ -11,7 +11,7 @@
   <meta property="og:description" content="和朋友一起玩的网页 FPS：输入同一个房间码就能对战。" />
   <meta name="theme-color" content="#0b0d12" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="css/game.css?v=6" />
+  <link rel="stylesheet" href="css/game.css?v=7" />
 </head>
 <body>
   <div id="view"></div>
@@ -36,6 +36,14 @@
       <label class="field">
         <span>鼠标灵敏度 <output id="sens-out">1.0</output></span>
         <input id="sens" type="range" min="0.2" max="3" step="0.1" value="1" />
+      </label>
+      <label class="field">
+        <span>画质</span>
+        <select id="quality">
+          <option value="high">高（阴影最清晰，适合独显）</option>
+          <option value="mid">中</option>
+          <option value="low">低（关阴影，老电脑用）</option>
+        </select>
       </label>
       <p class="sound-test"><button id="test-step" type="button" class="ghost small">试听脚步声</button> 听不到的话检查一下音量和标签页是否静音</p>
 
@@ -89,7 +97,6 @@
   <div id="hud" hidden>
     <div id="vignette"></div>
     <div id="scope" hidden></div>
-    <div id="aim-ind" hidden>自瞄</div>
     <div id="crosshair"><i></i><i></i><i></i><i></i></div>
     <div id="hitmarker"></div>
     <div id="killfeed"></div>
@@ -108,6 +115,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/game.js?v=6"></script>
+  <script type="module" src="js/game.js?v=7"></script>
 </body>
 </html>

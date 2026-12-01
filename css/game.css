@@ -27,6 +27,7 @@ h2 { margin: 0 0 4px; }
 input:not([type=range]) { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; }
 input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #room { text-transform: uppercase; letter-spacing: 0.15em; font-weight: 700; }
+select { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: #1a1e27; color: var(--text); font: inherit; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); padding: 10px 14px; color: var(--text); background: rgba(255, 255, 255, 0.06); }
 button:hover { background: rgba(255, 255, 255, 0.12); }
@@ -116,5 +117,3 @@ button.wide { width: 100%; margin-top: 4px; }
     radial-gradient(circle at center, transparent 0, transparent 34vmin, #000 34.3vmin); }
 
 /* 自瞄提示 */
-#aim-ind { position: absolute; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.45); color: var(--muted); }
-#aim-ind.on { color: #ff6b6b; }
