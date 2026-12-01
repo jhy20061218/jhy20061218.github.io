@@ -148,8 +148,9 @@ const HAND = {
 };
 
 // 手指是三节关节，可以握拳也可以张开（转刀时张开手，让刀从手旁边转过去，不会穿模）
-const PHALANX = [0.024, 0.019, 0.016];
-const OPEN_CURL = [0.12, 0.15, 0.1];
+// 三节加起来要能绕柄大半圈，指尖回到掌心，柄才是被“握在里面”的
+const PHALANX = [0.042, 0.031, 0.024];
+const OPEN_CURL = [0.05, 0.05, 0.03];
 export function buildFist(r = 0.016) {
   const g = new THREE.Group();
   // 手掌 + 手背
@@ -165,7 +166,7 @@ export function buildFist(r = 0.016) {
   const fingers = [];
   for (let i = 0; i < 4; i++) {
     const t = 0.0092 - i * 0.0005;
-    const R = r + t + 0.0015;
+    const R = r + t + 0.002;
     const phi0 = 0.35;
     const root = new THREE.Group();
     root.position.set(R * Math.cos(phi0), 0.027 - i * 0.019, -R * Math.sin(phi0));
@@ -200,9 +201,9 @@ export function buildFist(r = 0.016) {
   const wrist = new THREE.Object3D();
   wrist.position.set(r + 0.004, -0.006, 0.056);
   g.add(wrist);
-  const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 10), HAND.glove);
+  const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 10), HAND.glove);
   cuff.scale.set(0.85, 1, 0.8);
-  cuff.position.copy(wrist.position).add(new THREE.Vector3(0, 0, -0.01));
+  cuff.position.copy(wrist.position).add(new THREE.Vector3(0.006, 0, -0.01));
   g.add(cuff);
   g.userData.wrist = wrist;
   // c = 1 握拳，0 张开
@@ -297,9 +298,25 @@ export function createArms(scene) {
   const w = new THREE.Vector3();
   const dir = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  function set(arm, hand, elbow) {
+  const q = new THREE.Quaternion();
+  const ext = new THREE.Vector3();
+  const BIAS = new THREE.Vector3(0.35, -0.55, 0.3);
+  const n = new THREE.Vector3();
+  const e = new THREE.Vector3();
+  function set(arm, hand, elbow, follow) {
     if (!hand || !hand.visible) { arm.visible = false; return; }
     hand.userData.wrist.getWorldPosition(w);
+    if (follow > 0) {
+      // 刀检视/转刀时：前臂顺着手腕方向伸出去（略往右下），并且始终在手背这一侧，
+      // 不会横穿手掌，也不会穿过在手前面转的刀
+      hand.getWorldQuaternion(q);
+      n.set(1, 0, 0).applyQuaternion(q);
+      ext.set(0, 0, 1).applyQuaternion(q).add(BIAS).normalize();
+      const d = ext.dot(n);
+      if (d < 0.25) ext.addScaledVector(n, 0.25 - d).normalize();
+      e.copy(ext).multiplyScalar(0.7).add(w);
+      elbow = e.lerp(elbow, 1 - follow);
+    }
     dir.subVectors(elbow, w);
     const len = dir.length();
     dir.normalize();
@@ -311,7 +328,7 @@ export function createArms(scene) {
   return function update(vm) {
     if (!vm || !vm.group.visible) { R.visible = L.visible = false; return; }
     vm.group.updateMatrixWorld(true);
-    set(R, vm.handR, ELBOW_R);
+    set(R, vm.handR, ELBOW_R, vm.armFollow || 0);
     set(L, vm.handL, ELBOW_L);
   };
 }
@@ -549,7 +566,7 @@ const SPIN = {
   karambit: { at: [0.03, 0.026], turns: 3, draw: 2 },
   butterfly: { at: [-0.02, 0], turns: 2, draw: 1 },
 };
-const HAND_OUT = 0.015; // 张开的手离刀身平面多远
+const HAND_OUT = 0.021; // 张开的手离刀身平面多远
 
 // 检视时的展示姿势：刀身平面正对镜头，手在刀后面，刀尖朝左上
 function showcaseQuat(flipped) {
@@ -584,7 +601,7 @@ export function spinKnife(vm, u, open) {
   const at = SPIN[vm.type].at;
   const h = vm.handR;
   h.position.set(at[0] * open, at[1] * open, HAND_OUT * open);
-  h.userData.setCurl(1 - 0.9 * open);
+  h.userData.setCurl(1 - open);
 }
 
 export function buildKnife(type) {
@@ -641,7 +658,9 @@ export function applyInspect(vm, t, pos, rot) {
   pos.y += a * 0.06;
   pos.z -= a * 0.03;
   // 转到展示角度 -> 张开手转刀 -> 握回去
-  vm.mount.quaternion.slerpQuaternions(vm.qPose, vm.qShow, smooth(Math.min(1, t / 0.15)) * (1 - smooth(Math.max(0, (t - 0.82) / 0.18))));
+  const show = smooth(Math.min(1, t / 0.15)) * (1 - smooth(Math.max(0, (t - 0.82) / 0.18)));
+  vm.mount.quaternion.slerpQuaternions(vm.qPose, vm.qShow, show);
+  vm.armFollow = show;
   const open = smooth(Math.min(1, Math.max(0, (t - 0.1) / 0.08))) * (1 - smooth(Math.min(1, Math.max(0, (t - 0.74) / 0.08))));
   const k = Math.min(1, Math.max(0, (t - 0.16) / 0.58));
   spinKnife(vm, SPIN[vm.type].turns * smooth(k), open);
@@ -652,6 +671,7 @@ export function applyInspect(vm, t, pos, rot) {
 export function applyKnifeDraw(vm, k, pos, rot) {
   const open = smooth(Math.min(1, k / 0.12)) * (1 - smooth(Math.min(1, Math.max(0, (k - 0.8) / 0.2))));
   spinKnife(vm, vm.spinTurns * smooth(Math.min(1, Math.max(0, (k - 0.06) / 0.78))), open);
+  vm.armFollow = open;
   const lift = Math.sin(Math.PI * k);
   pos.x -= lift * (vm.spin ? 0.08 : 0.04); // 爪刀绕指环转，半径大，往中间挪一点
   pos.y += lift * 0.03;
@@ -666,6 +686,7 @@ export function resetInspect(vm) {
   if (vm.qPose) vm.mount.quaternion.copy(vm.qPose);
   vm.handR.position.set(0, 0, 0);
   vm.handR.userData.setCurl(1);
+  vm.armFollow = 0;
 }
 
 // ---------- 关键帧工具 ----------
