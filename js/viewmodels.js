@@ -46,12 +46,13 @@ function muzzleFlash() {
 }
 
 // 每把枪：{ group, flash, sight(瞄具中心), rest(腰射位置), kind:'gun' }
+// grip：右手握把位置；fore：左手托枪位置；mag：弹匣（换弹时会被拔下来）；pump/bolt：泵动护木 / 枪栓
 const GUN_BUILDERS = {
   rifle(g) {
     box(g, 0.07, 0.09, 0.42, 0, 0, 0);
     box(g, 0.035, 0.035, 0.22, 0, 0.015, -0.3);
     box(g, 0.06, 0.12, 0.05, 0, -0.09, 0.08);
-    box(g, 0.05, 0.1, 0.06, 0, -0.08, -0.08, M.yellow);
+    const mag = box(g, 0.05, 0.1, 0.06, 0, -0.08, -0.08, M.yellow);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.004, 8, 24), M.black);
     ring.position.set(0, 0.083, -0.06);
     g.add(ring);
@@ -59,21 +60,21 @@ const GUN_BUILDERS = {
     const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 12), M.red);
     dot.position.set(0, 0.083, -0.062);
     g.add(dot);
-    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.015, -0.42] };
+    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.015, -0.42], grip: [0, -0.085, 0.085], fore: [0, -0.03, -0.25], mag };
   },
   smg(g) {
     box(g, 0.065, 0.085, 0.3, 0, 0, -0.02);
     box(g, 0.03, 0.03, 0.12, 0, 0.01, -0.22);
     box(g, 0.05, 0.11, 0.045, 0, -0.08, 0.06);
-    box(g, 0.035, 0.17, 0.045, 0, -0.11, -0.09, M.blue);
+    const mag = box(g, 0.035, 0.17, 0.045, 0, -0.11, -0.09, M.blue);
     box(g, 0.04, 0.05, 0.16, 0, -0.01, 0.2, M.black);
     ironSight(g, 0.052, 0.08, -0.15);
-    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.01, -0.29] };
+    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.01, -0.29], grip: [0, -0.08, 0.065], fore: [0, -0.035, -0.15], mag };
   },
   shotgun(g) {
     box(g, 0.07, 0.07, 0.4, 0, -0.01, -0.02);
     cyl(g, 0.02, 0.38, 0, 0.008, -0.4);
-    box(g, 0.06, 0.05, 0.15, 0, -0.045, -0.3, M.wood);
+    const pump = box(g, 0.06, 0.05, 0.15, 0, -0.045, -0.3, M.wood);
     box(g, 0.06, 0.1, 0.22, 0, -0.055, 0.27, M.wood);
     box(g, 0.05, 0.1, 0.045, 0, -0.08, 0.1);
     // 高位鬼环照门 + 准星柱：瞄具抬高，开镜时枪身在画面下方，不挡视线
@@ -83,7 +84,7 @@ const GUN_BUILDERS = {
     g.add(ring);
     box(g, 0.006, 0.05, 0.01, 0, 0.045, -0.57, M.black);
     box(g, 0.007, 0.007, 0.008, 0, 0.072, -0.57, M.yellow);
-    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.6], adsZ: 0.5 };
+    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.6], adsZ: 0.5, grip: [0, -0.08, 0.105], fore: [0, -0.06, -0.3], pump, shells: true };
   },
   sniper(g) {
     box(g, 0.07, 0.085, 0.5, 0, 0, 0);
@@ -94,13 +95,14 @@ const GUN_BUILDERS = {
     box(g, 0.015, 0.03, 0.02, 0, 0.055, 0.02, M.black);
     box(g, 0.05, 0.11, 0.045, 0, -0.08, 0.1);
     box(g, 0.06, 0.11, 0.2, 0, -0.03, 0.32, M.green);
-    box(g, 0.04, 0.012, 0.012, 0.05, 0.02, 0.06, M.steel); // 拉栓
-    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.74] };
+    const mag = box(g, 0.045, 0.05, 0.08, 0, -0.06, -0.06, M.black);
+    const bolt = box(g, 0.04, 0.012, 0.012, 0.05, 0.02, 0.06, M.steel); // 拉栓
+    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.74], grip: [0, -0.08, 0.105], fore: [0, -0.035, -0.27], mag, bolt };
   },
   lmg(g) {
     box(g, 0.09, 0.1, 0.48, 0, -0.015, 0);
     cyl(g, 0.022, 0.32, 0, 0.005, -0.4);
-    box(g, 0.1, 0.11, 0.13, 0, -0.12, -0.05, M.green);
+    const mag = box(g, 0.1, 0.11, 0.13, 0, -0.12, -0.05, M.green);
     box(g, 0.025, 0.012, 0.3, 0, 0.041, -0.02, M.black); // 顶部导轨（原来的提把会挡住视线，去掉了）
     box(g, 0.012, 0.03, 0.1, 0.05, 0.0, -0.08, M.black); // 侧面提把，放到右边
     box(g, 0.06, 0.12, 0.05, 0, -0.1, 0.12);
@@ -111,29 +113,93 @@ const GUN_BUILDERS = {
     ring.position.set(0, 0.095, 0.1);
     g.add(ring);
     box(g, 0.006, 0.05, 0.01, 0, 0.07, -0.35, M.black);
-    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.57], adsZ: 0.42 };
+    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.57], adsZ: 0.42, grip: [0, -0.1, 0.125], fore: [0, -0.075, -0.2], mag };
   },
   pistol(g) {
     box(g, 0.042, 0.05, 0.2, 0, 0, -0.05);
     const grip = box(g, 0.04, 0.11, 0.05, 0, -0.075, 0.03);
     grip.rotation.x = 0.2;
+    const mag = box(g, 0.034, 0.03, 0.04, 0, -0.13, 0.045, M.black);
+    mag.rotation.x = 0.2;
     box(g, 0.006, 0.012, 0.006, 0, 0.031, -0.14);
     box(g, 0.006, 0.012, 0.006, -0.01, 0.031, 0.04);
     box(g, 0.006, 0.012, 0.006, 0.01, 0.031, 0.04);
-    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.005, -0.16], rest: [0.17, -0.17, -0.38] };
+    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.005, -0.16], rest: [0.15, -0.13, -0.36], grip: [0, -0.07, 0.035], fore: [-0.03, -0.09, 0.03], mag, pistol: true };
   },
   revolver(g) {
     cyl(g, 0.016, 0.18, 0, 0.012, -0.16, M.steel);
-    cyl(g, 0.034, 0.06, 0, -0.002, -0.04, M.steel, 6);
+    const drum = cyl(g, 0.034, 0.06, 0, -0.002, -0.04, M.steel, 6);
     box(g, 0.035, 0.05, 0.1, 0, 0.005, 0.0, M.steel);
     const grip = box(g, 0.038, 0.11, 0.05, 0, -0.07, 0.05, M.wood);
     grip.rotation.x = 0.3;
     box(g, 0.006, 0.014, 0.008, 0, 0.034, -0.24, M.black);
-    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.012, -0.26], rest: [0.17, -0.17, -0.38] };
+    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.012, -0.26], rest: [0.15, -0.13, -0.36], grip: [0, -0.065, 0.055], fore: [-0.03, -0.085, 0.05], drum, pistol: true };
   },
 };
 
-export function buildGun(id) {
+// ---------- 手 ----------
+// 握拳的手套：被握的柄沿局部 Y 轴穿过原点；手背朝 +X，手指从 -Z 绕过去，手腕在 +Z
+const HAND = {
+  glove: new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.85 }),
+  knuckle: new THREE.MeshStandardMaterial({ color: 0x1f2227, roughness: 0.8 }),
+  pad: new THREE.MeshStandardMaterial({ color: 0x4a4f58, roughness: 0.9 }),
+  sleeve: new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.95 }),
+  cuff: new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 }),
+};
+
+export function buildFist(r = 0.016) {
+  const g = new THREE.Group();
+  // 手掌 + 手背
+  const back = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), HAND.glove);
+  back.scale.set(0.017, 0.04, 0.036);
+  back.position.set(r + 0.004, -0.002, 0.022);
+  g.add(back);
+  const pad = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), HAND.pad); // 手背护垫
+  pad.scale.set(0.008, 0.032, 0.026);
+  pad.position.set(r + 0.022, 0, 0.022);
+  g.add(pad);
+  // 四根手指：绕着柄弯一圈（食指在 +Y）
+  const fr = r + 0.0085;
+  for (let i = 0; i < 4; i++) {
+    const t = 0.0095 - i * 0.0005;
+    const f = new THREE.Mesh(new THREE.TorusGeometry(fr, t, 8, 16, Math.PI * 1.35), HAND.glove);
+    f.rotation.set(-Math.PI / 2, 0, Math.PI * 0.2);
+    f.position.y = 0.027 - i * 0.019;
+    g.add(f);
+    const k = new THREE.Mesh(new THREE.SphereGeometry(t * 1.15, 10, 8), HAND.knuckle);
+    k.position.set(fr * 0.8, f.position.y, -fr * 0.6);
+    g.add(k);
+  }
+  // 拇指：从掌根绕到食指上方
+  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.04, 4, 10), HAND.glove);
+  thumb.position.set(-r * 0.6, 0.04, 0.004);
+  thumb.rotation.set(Math.PI / 2 - 0.25, 0, 0.35);
+  g.add(thumb);
+  // 手腕（前臂从这里接出去）
+  const wrist = new THREE.Object3D();
+  wrist.position.set(r + 0.002, -0.006, 0.056);
+  g.add(wrist);
+  const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 10), HAND.glove);
+  cuff.scale.set(0.85, 1, 0.8);
+  cuff.position.copy(wrist.position).add(new THREE.Vector3(0, 0, -0.01));
+  g.add(cuff);
+  g.userData.wrist = wrist;
+  return g;
+}
+
+// 把拳头摆到某个位置：axis 是柄的方向（拇指那头），wristDir 是手腕大致朝向
+const _m = new THREE.Matrix4();
+function placeFist(fist, pos, axis, wristDir) {
+  const y = new THREE.Vector3(...axis).normalize();
+  const z0 = new THREE.Vector3(...wristDir);
+  const x = new THREE.Vector3().crossVectors(y, z0).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y).normalize();
+  _m.makeBasis(x, y, z);
+  fist.quaternion.setFromRotationMatrix(_m);
+  fist.position.set(...pos);
+}
+
+export function buildGun(id, { hands = true } = {}) {
   const group = new THREE.Group();
   const spec = GUN_BUILDERS[id](group);
   const flash = muzzleFlash();
@@ -143,7 +209,83 @@ export function buildGun(id) {
   // 开镜时把瞄具中心放到镜头正前方 adsZ 米处（长枪放远一点，枪身才不会挡住画面）
   const ads = new THREE.Vector3(0, -sight.y, -(spec.adsZ || 0.36) - sight.z);
   const rest = new THREE.Vector3(...(spec.rest || [0.2, -0.2, -0.45]));
-  return { id, kind: 'gun', group, flash, ads, rest, muzzle: new THREE.Vector3(...spec.muzzle) };
+  const vm = {
+    id, kind: 'gun', group, flash, ads, rest, muzzle: new THREE.Vector3(...spec.muzzle),
+    grip: new THREE.Vector3(...spec.grip), fore: new THREE.Vector3(...spec.fore),
+    mag: spec.mag || null, magRest: spec.mag ? spec.mag.position.clone() : null,
+    pump: spec.pump || null, pumpRest: spec.pump ? spec.pump.position.clone() : null,
+    bolt: spec.bolt || null, boltRest: spec.bolt ? spec.bolt.position.clone() : null,
+    drum: spec.drum || null, drumRest: spec.drum ? spec.drum.position.clone() : null,
+    shells: !!spec.shells, pistol: !!spec.pistol,
+  };
+  if (spec.shells) {
+    // 换弹时左手拿着的霰弹
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.06, 10), new THREE.MeshStandardMaterial({ color: 0xb02020, roughness: 0.5 }));
+    shell.rotation.x = Math.PI / 2;
+    shell.visible = false;
+    group.add(shell);
+    vm.shell = shell;
+  }
+  if (hands) {
+    const r = buildFist(0.017);
+    placeFist(r, spec.grip, [0, 1, spec.pistol ? -0.25 : -0.2], [0.3, -0.4, 1]);
+    group.add(r);
+    const l = buildFist(0.017);
+    if (spec.pistol) placeFist(l, spec.fore, [0.2, 1, -0.3], [-0.6, -0.6, 0.6]); // 左手包住右手
+    else placeFist(l, spec.fore, [0, 0, -1], [-0.4, -1, 0.2]);
+    group.add(l);
+    vm.handR = r;
+    vm.handL = l;
+    vm.handLRest = l.position.clone();
+  }
+  return vm;
+}
+
+// ---------- 前臂 ----------
+// 前臂不挂在武器上：每帧从手腕连到画面外的“手肘”点，这样不管武器怎么转，手和胳膊都是接上的
+const ELBOW_R = new THREE.Vector3(0.36, -0.5, 0.12);
+const ELBOW_L = new THREE.Vector3(-0.3, -0.55, 0.02);
+function forearmMesh() {
+  const g = new THREE.Group();
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.046, 1, 16, 1, true), HAND.sleeve);
+  sleeve.geometry.translate(0, 0.5, 0);
+  sleeve.position.y = 0.035;
+  g.add(sleeve);
+  const glove = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.06, 14), HAND.cuff);
+  glove.position.y = 0.02;
+  g.add(glove);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.018, 14), HAND.sleeve);
+  band.position.y = 0.045;
+  g.add(band);
+  g.userData.sleeve = sleeve;
+  g.visible = false;
+  return g;
+}
+
+export function createArms(scene) {
+  const R = forearmMesh();
+  const L = forearmMesh();
+  scene.add(R, L);
+  const w = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  function set(arm, hand, elbow) {
+    if (!hand || !hand.visible) { arm.visible = false; return; }
+    hand.userData.wrist.getWorldPosition(w);
+    dir.subVectors(elbow, w);
+    const len = dir.length();
+    dir.normalize();
+    arm.visible = true;
+    arm.position.copy(w);
+    arm.quaternion.setFromUnitVectors(up, dir);
+    arm.userData.sleeve.scale.y = len;
+  }
+  return function update(vm) {
+    if (!vm || !vm.group.visible) { R.visible = L.visible = false; return; }
+    vm.group.updateMatrixWorld(true);
+    set(R, vm.handR, ELBOW_R);
+    set(L, vm.handL, ELBOW_L);
+  };
 }
 
 // ---------- 刀 ----------
@@ -305,28 +447,6 @@ const KNIFE_BUILDERS = {
   },
 };
 
-// 手套 + 袖子，握住刀柄（刀柄中心在 group 局部坐标 (0, 0.012, 0.055)）
-function buildHand(group) {
-  const fist = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.05, 6, 12), K.glove);
-  fist.rotation.x = Math.PI / 2;
-  fist.scale.set(0.95, 1, 1.1);
-  fist.position.set(0.012, 0.004, 0.055);
-  group.add(fist);
-  for (let i = 0; i < 4; i++) {
-    const kn = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 10, 8), K.knuckle);
-    kn.position.set(-0.024, 0.016 - i * 0.002, 0.03 + i * 0.018);
-    group.add(kn);
-  }
-  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.03, 4, 8), K.glove);
-  thumb.rotation.set(Math.PI / 2, 0, 0.5);
-  thumb.position.set(-0.012, 0.034, 0.045);
-  group.add(thumb);
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.42, 14), K.sleeve);
-  sleeve.rotation.set(Math.PI / 2 - 0.35, 0, -0.25);
-  sleeve.position.set(0.07, -0.07, 0.27);
-  group.add(sleeve);
-}
-
 // ---------- 网上下载的刀模型（Poly Pizza） ----------
 // rot：把模型转成“刀形空间”（+X 刀尖、+Y 刀背、Z 厚度）；len：整把刀的长度；handle：刀柄长度
 // mats：按模型里的材质名换成我们的金属/塑料材质（原模型是纯色平涂，换了才有反光）
@@ -336,7 +456,7 @@ const EXT_KNIVES = {
     mats: { M_PCL_Flat_White: 'bladeFace', M_PCL_Flat_Black: 'polymer', M_PCL_Flat_Grey_Darker: 'darkSteel', 'M_PCL_Flat_Brown.Wine': 'leather' },
   },
   butterfly2: {
-    url: 'assets/models/knife-butterfly-ginsta.glb', rot: [0, 0, 0], len: 0.24, handle: 0.125,
+    url: 'assets/models/knife-butterfly-ginsta.glb', rot: [0, Math.PI, 0], len: 0.24, handle: 0.125,
     mats: { 'Material.001': 'purpleAno', Screw: 'darkSteel' }, blade: 'bladeFace', handles: ['Left Handle', 'Right Handle'],
   },
 };
@@ -408,34 +528,52 @@ function loadExternalKnife(type, ss, vm) {
   });
 }
 
-// 每种刀的握持姿势（mount 的旋转）和腰间位置，让刀身露在画面里
-const KNIFE_POSE = {
-  forward: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
-  reverse: { rot: [-0.55, -0.35, 0.75], rest: [0.2, -0.05, -0.42] },
-  butterfly: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
-  karambit: { rot: [0.6, -0.15, 0.6], rest: [0.17, -0.13, -0.36] },
-  kabar: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
-  butterfly2: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
+// 每种刀的握持姿势（mount 的旋转，'YXZ'）和腰间位置。手和刀一起转，前臂自动接到画面外
+// flip：反手握（刀身从小指那头伸出来）
+export const KNIFE_POSE = {
+  forward: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  reverse: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
+  butterfly: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  karambit: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
+  kabar: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  butterfly2: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
 };
+
+// 刀形空间里刀柄中心的位置（拳头握在这里）
+const HANDLE_C = [-0.055, 0.013, 0];
+
+export function poseKnife(vm) {
+  const p = KNIFE_POSE[vm.type];
+  vm.mount.rotation.set(...p.rot, 'YXZ');
+  vm.rest.set(...p.rest);
+}
 
 export function buildKnife(type) {
   const group = new THREE.Group();
-  group.scale.setScalar(1.3);
-  buildHand(group);
-  // mount：握持姿势（反手刀在这里转向下）；twirl：检视时转动；orient：把刀形空间的 +X 转到 -Z
+  group.scale.setScalar(1.2);
+  // mount：握持姿势（以拳头为中心转）；twirl：检视时刀在手里转；flip：反手握
   const mount = new THREE.Group();
-  mount.position.set(0, 0.012, 0.055);
-  mount.rotation.set(...KNIFE_POSE[type].rot, 'YXZ');
   group.add(mount);
   const twirl = new THREE.Group();
   mount.add(twirl);
   const orient = new THREE.Group();
-  orient.rotation.y = Math.PI / 2;
+  orient.rotation.y = Math.PI / 2; // 刀形空间 +X（刀尖）转到 -Z（前方）
   twirl.add(orient);
+  const flip = new THREE.Group();
+  if (KNIFE_POSE[type].flip) flip.rotation.y = Math.PI;
+  orient.add(flip);
   const ss = new THREE.Group();
-  ss.position.set(0.055, -0.012, 0); // 让刀柄中心落在手心
-  orient.add(ss);
-  const vm = { id: 'knife', type, kind: 'knife', group, knife: twirl, rest: new THREE.Vector3(...KNIFE_POSE[type].rest) };
+  ss.position.set(-HANDLE_C[0], -HANDLE_C[1], 0); // 让刀柄中心落在原点（手心）
+  flip.add(ss);
+  // 手不跟着检视转，单独挂在 mount 上
+  const handOrient = new THREE.Group();
+  handOrient.rotation.y = Math.PI / 2;
+  mount.add(handOrient);
+  const fist = buildFist(0.015);
+  placeFist(fist, [0, 0, 0], [1, 0, 0], [0, 1, 0]);
+  handOrient.add(fist);
+  const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3() };
+  poseKnife(vm);
   if (EXT_KNIVES[type]) loadExternalKnife(type, ss, vm);
   else Object.assign(vm, KNIFE_BUILDERS[type](ss));
   return vm;
@@ -504,18 +642,148 @@ export function resetInspect(vm) {
   if (vm.spin) vm.spin.rotation.set(0, 0, 0);
 }
 
-// 刀攻击动画：light 横划，heavy 前刺。t 0..1
-export function applyMelee(heavy, t, pos, rot) {
-  if (heavy) {
-    const thrust = t < 0.3 ? ease(t / 0.3) : 1 - ease((t - 0.3) / 0.7);
-    pos.z -= thrust * 0.22;
-    pos.x -= thrust * 0.1;
-    rot.x -= thrust * 0.5;
-    return;
+// ---------- 关键帧工具 ----------
+const smooth = (t) => t * t * (3 - 2 * t);
+// frames: [[t, ...values]]，按时间平滑插值
+function keyframes(frames, t) {
+  if (t <= frames[0][0]) return frames[0].slice(1);
+  for (let i = 1; i < frames.length; i++) {
+    const b = frames[i];
+    if (t <= b[0]) {
+      const a = frames[i - 1];
+      const k = smooth((t - a[0]) / (b[0] - a[0]));
+      return a.slice(1).map((v, j) => v + (b[j + 1] - v) * k);
+    }
   }
-  const sw = t < 0.45 ? ease(t / 0.45) : 1 - ease((t - 0.45) / 0.55);
-  pos.x -= sw * 0.22;
-  pos.y += sw * 0.03;
-  rot.z += sw * 1.1;
-  rot.y += sw * 0.9;
+  return frames[frames.length - 1].slice(1);
+}
+
+// 刀攻击动画：t 0..1。light：从右上斜劈到左下（alt=true 时反手从左往右划回来）；heavy：后拉蓄力再前刺
+//                    t     x      y      z     rx     ry     rz
+const SLASH = [[0, 0, 0, 0, 0, 0, 0],
+  [0.18, 0.05, 0.07, 0.03, 0.35, -0.35, -0.5],
+  [0.42, -0.26, -0.08, -0.06, -0.45, 0.9, 0.8],
+  [0.55, -0.3, -0.1, -0.04, -0.5, 1.0, 0.9],
+  [1, 0, 0, 0, 0, 0, 0]];
+const BACKHAND = [[0, 0, 0, 0, 0, 0, 0],
+  [0.2, -0.24, 0.02, -0.02, 0.2, 0.9, 0.9],
+  [0.45, 0.08, -0.05, -0.05, -0.25, -0.5, -0.4],
+  [0.58, 0.1, -0.06, -0.03, -0.3, -0.55, -0.45],
+  [1, 0, 0, 0, 0, 0, 0]];
+const STAB = [[0, 0, 0, 0, 0, 0, 0],
+  [0.3, 0.04, 0.05, 0.1, 0.35, -0.15, -0.2],
+  [0.42, -0.1, 0.02, -0.28, -0.2, 0.25, 0.1],
+  [0.6, -0.1, 0.02, -0.26, -0.2, 0.25, 0.1],
+  [1, 0, 0, 0, 0, 0, 0]];
+export function applyMelee(heavy, t, pos, rot, alt = false) {
+  const [x, y, z, rx, ry, rz] = keyframes(heavy ? STAB : alt ? BACKHAND : SLASH, t);
+  pos.x += x; pos.y += y; pos.z += z;
+  rot.x += rx; rot.y += ry; rot.z += rz;
+}
+
+// 切枪：k 0..1，lowering=true 表示旧武器往下收，否则新武器从下面抬上来（带一点转动）
+export function applyDraw(vm, k, lowering, pos, rot) {
+  const d = lowering ? smooth(k) : 1 - smooth(k);
+  pos.y -= d * 0.28;
+  pos.x += d * 0.05;
+  rot.x -= d * 1.0;
+  rot.z += d * (lowering ? -0.3 : 0.5);
+  if (vm.kind === 'knife' && !lowering) vm.knife.rotation.x = -d * Math.PI * 2; // 刀抽出来时在手里转一圈
+}
+
+// 换弹：返回 { tilt, hand(枪局部坐标的左手位置), mag(弹匣偏移), magVisible }
+const _h = new THREE.Vector3();
+const _o = new THREE.Vector3();
+export function reloadPose(vm, t) {
+  const out = { tilt: 0, hand: null, mag: null, drum: 0, shell: false };
+  out.tilt = t < 0.12 ? smooth(t / 0.12) : t > 0.86 ? 1 - smooth((t - 0.86) / 0.14) : 1;
+  const F = vm.fore;
+  if (vm.shells) {
+    // 霰弹枪：左手一颗一颗往装弹口塞
+    const port = [0, -0.06, 0.02];
+    const n = 3;
+    if (t > 0.1 && t < 0.9) {
+      const u = ((t - 0.1) / 0.8) * n;
+      const k = u % 1;
+      const p = keyframes([[0, 0, -0.32, 0.12], [0.45, port[1] - 0.02, port[2] + 0.02, 0], [0.75, port[1], port[2] - 0.05, 0], [1, 0, -0.32, 0.12]], k);
+      _h.set(0, p[0], p[1]);
+      out.hand = _h;
+      out.shell = k < 0.7;
+    } else {
+      const k = t <= 0.1 ? t / 0.1 : (1 - t) / 0.1;
+      _h.set(F.x, F.y - 0.3 * smooth(k), F.z + (0.3) * smooth(k));
+      out.hand = _h;
+    }
+    return out;
+  }
+  const M0 = vm.magRest || vm.drumRest || F;
+  // 抓弹匣底部 -> 往下拔出画面 -> 拿新弹匣上来 -> 插进去拍一下 -> 回到护木
+  const bottom = vm.mag ? M0.y - 0.06 : M0.y - 0.03;
+  const frames = [
+    [0.0, F.x, F.y, F.z],
+    [0.16, M0.x - 0.01, bottom, M0.z + 0.01],
+    [0.32, M0.x - 0.05, bottom - 0.4, M0.z + 0.12],
+    [0.5, M0.x - 0.05, bottom - 0.4, M0.z + 0.12],
+    [0.66, M0.x - 0.005, bottom - 0.05, M0.z + 0.01],
+    [0.74, M0.x, bottom, M0.z],
+    [0.78, M0.x, bottom + 0.012, M0.z],
+    [0.9, F.x, F.y, F.z],
+    [1.0, F.x, F.y, F.z],
+  ];
+  const [hx, hy, hz] = keyframes(frames, t);
+  out.hand = _h.set(hx, hy, hz);
+  if (vm.mag && t > 0.16 && t < 0.74) {
+    // 弹匣跟着手走
+    out.mag = _o.set(hx - (M0.x - 0.01), hy - bottom, hz - (M0.z + 0.01));
+  }
+  if (vm.drum) out.drum = t > 0.12 && t < 0.8 ? 1 : 0;
+  return out;
+}
+
+// 第一人称换弹：整枪侧过来，左手去拔弹匣
+export function applyReload(vm, t, pos, rot) {
+  const r = reloadPose(vm, t);
+  rot.z += r.tilt * (vm.pistol ? 0.25 : 0.5);
+  rot.x += r.tilt * (vm.pistol ? 0.35 : 0.12);
+  rot.y += r.tilt * 0.15;
+  pos.y += r.tilt * 0.03;
+  pos.x -= r.tilt * 0.04;
+  setReloadParts(vm, r);
+}
+
+export function setReloadParts(vm, r) {
+  if (vm.handL) {
+    if (r && r.hand) vm.handL.position.copy(r.hand);
+    else vm.handL.position.copy(vm.handLRest);
+  }
+  if (vm.mag) {
+    vm.mag.position.copy(vm.magRest);
+    if (r && r.mag) vm.mag.position.add(r.mag);
+  }
+  if (vm.drum) {
+    vm.drum.position.copy(vm.drumRest);
+    if (r && r.drum) vm.drum.position.x -= 0.04 * r.drum;
+  }
+  if (vm.shell) {
+    vm.shell.visible = !!(r && r.shell && vm.handL);
+    if (vm.shell.visible) vm.shell.position.copy(vm.handL.position).add(_o.set(0, 0.02, -0.02));
+  }
+}
+
+// 开枪后的动作：霰弹枪拉护木（左手跟着），狙击枪拉栓。since：距离上次开枪多少毫秒
+export function applyAction(vm, since) {
+  if (vm.pump) {
+    const u = (since - 90) / 420;
+    const off = u > 0 && u < 1 ? Math.sin(Math.PI * u) * 0.09 : 0;
+    vm.pump.position.z = vm.pumpRest.z + off;
+    if (vm.handL) vm.handL.position.z += off;
+  }
+  if (vm.bolt) {
+    const u = (since - 150) / 700;
+    const off = u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0;
+    vm.bolt.position.z = vm.boltRest.z + off * 0.07;
+    vm.bolt.position.y = vm.boltRest.y + off * 0.02;
+    return off;
+  }
+  return 0;
 }

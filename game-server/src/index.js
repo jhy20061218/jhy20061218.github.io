@@ -159,7 +159,7 @@ export class Room {
         if (Math.abs(p[0]) > 40 || Math.abs(p[2]) > 40 || p[1] < -5 || p[1] > 30) return;
         pl.p = p;
         pl.r = r;
-        pl.c = msg.c ? 1 : 0;
+        pl.c = (Number(msg.c) | 0) & 3; // 第 1 位蹲，第 2 位换弹
         if (typeof msg.w === 'string' && WEAPON_STATS[msg.w]) pl.w = msg.w;
         return;
       }
