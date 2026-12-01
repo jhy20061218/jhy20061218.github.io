@@ -9,8 +9,11 @@ const SERVER = LOCAL ? `ws://${location.hostname}:8787` : 'wss://fps.jhy20061218
 const EYE = 1.6;
 const HALF_W = 0.35;
 const HEIGHT = 1.8;
-const WALK = 5.5;
-const RUN = 8.2;
+const WALK = 6.0;
+const QUIET = 3.0; // 按住 Shift 静步：慢、没有脚步声
+const STEP_SPEED = 4.0; // 水平速度超过这个才会发出脚步声
+const STEP_LEN = 2.1; // 每走多少米响一步
+const STEP_RANGE = 38; // 脚步声能传多远（米）
 const ACCEL_GROUND = 70;
 const ACCEL_AIR = 14;
 const GRAVITY = 22;
@@ -237,6 +240,8 @@ class Remote {
     this.yaw = p.r ? p.r[0] : 0;
     this.pitch = 0;
     this.flashUntil = 0;
+    this.lastPos = this.pos.clone();
+    this.stepDist = 0;
     this.setAlive(p.alive);
     this.group.position.copy(this.pos);
   }
@@ -249,6 +254,8 @@ class Remote {
   teleport(p) {
     this.buf.length = 0;
     this.pos.set(p[0], p[1], p[2]);
+    this.lastPos.copy(this.pos);
+    this.stepDist = 0;
   }
 
   setAlive(alive) {
@@ -256,7 +263,7 @@ class Remote {
     this.group.visible = alive;
   }
 
-  update(rt, now) {
+  update(rt, now, dt) {
     const b = this.buf;
     if (b.length) {
       while (b.length > 2 && b[1].t <= rt) b.shift();
@@ -275,11 +282,32 @@ class Remote {
         this.pitch = a.pitch;
       }
     }
+    this.footsteps(dt);
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
     this.head.rotation.x = this.pitch;
     this.arm.rotation.x = this.pitch;
     this.bodyMat.emissive.setHex(now < this.flashUntil ? 0xff2222 : 0x000000);
+  }
+
+  // 根据插值后的移动速度判断这个玩家是不是在正常走（静步不响）
+  footsteps(dt) {
+    const dx = this.pos.x - this.lastPos.x;
+    const dz = this.pos.z - this.lastPos.z;
+    const dy = this.pos.y - this.lastPos.y;
+    this.lastPos.copy(this.pos);
+    const d = Math.hypot(dx, dz);
+    if (!this.alive || dt <= 0 || d > 2) return; // 复活/瞬移时跳过
+    if (d / dt > STEP_SPEED && Math.abs(dy) < 0.005) {
+      this.stepDist += d;
+      if (this.stepDist >= STEP_LEN) {
+        this.stepDist = 0;
+        const s = spatial(this.pos, STEP_RANGE);
+        if (s.vol > 0) sfx.step(s.vol * 0.9, s.pan);
+      }
+    } else if (d / dt < 1) {
+      this.stepDist = Math.min(this.stepDist, STEP_LEN * 0.6);
+    }
   }
 
   // 命中盒：返回 { t, head } 或 null
@@ -357,6 +385,7 @@ const me = {
   bloom: 0,
   kick: 0,
   recoil: 0, // 尚未回落的后坐力抬枪量
+  stepDist: 0,
 };
 
 const keys = new Set();
@@ -418,7 +447,7 @@ function physics(dt) {
   const cos = Math.cos(me.yaw);
   const wx = fx * cos + fz * sin;
   const wz = -fx * sin + fz * cos;
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK;
+  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? QUIET : WALK;
   const accel = (me.onGround ? ACCEL_GROUND : ACCEL_AIR) * dt;
 
   const tx = wx * speed - me.vel.x;
@@ -437,6 +466,8 @@ function physics(dt) {
   }
   me.vel.y -= GRAVITY * dt;
 
+  const wasGround = me.onGround;
+  const fallV = me.vel.y;
   me.onGround = false;
   moveAxis('x', me.vel.x * dt);
   moveAxis('z', me.vel.z * dt);
@@ -449,7 +480,35 @@ function physics(dt) {
   const lim = ARENA - HALF_W;
   me.pos.x = Math.max(-lim, Math.min(lim, me.pos.x));
   me.pos.z = Math.max(-lim, Math.min(lim, me.pos.z));
+
+  // 自己的脚步声 / 落地声
+  if (!me.alive) return;
+  if (me.onGround && !wasGround && fallV < -6) {
+    sfx.step(0.6, 0);
+    me.stepDist = 0;
+  }
+  const horiz = Math.hypot(me.vel.x, me.vel.z);
+  if (me.onGround && horiz > STEP_SPEED) {
+    me.stepDist += horiz * dt;
+    if (me.stepDist >= STEP_LEN) {
+      me.stepDist = 0;
+      sfx.step(0.45, 0);
+    }
+  } else if (horiz < 1) {
+    me.stepDist = Math.min(me.stepDist, STEP_LEN * 0.6);
+  }
 }
+
+// 声源相对自己的音量（按距离衰减）和左右声道
+function spatial(pos, range) {
+  const rel = tmpS.copy(pos).sub(camera.position);
+  rel.y = 0;
+  const dist = rel.length();
+  const vol = Math.max(0, 1 - dist / range);
+  const pan = dist > 0.1 ? (rel.x * Math.cos(me.yaw) - rel.z * Math.sin(me.yaw)) / dist * 0.8 : 0;
+  return { vol: vol * vol, pan };
+}
+const tmpS = new THREE.Vector3();
 
 // ---------- 射击 ----------
 const tmpV = new THREE.Vector3();
@@ -468,7 +527,7 @@ function tryFire(now) {
   me.ammo--;
 
   const horiz = Math.hypot(me.vel.x, me.vel.z);
-  const spread = 0.003 + me.bloom + (horiz / RUN) * 0.025 + (me.onGround ? 0 : 0.05);
+  const spread = 0.003 + me.bloom + (horiz / WALK) * 0.025 + (me.onGround ? 0 : 0.05);
   me.bloom = Math.min(0.03, me.bloom + 0.004);
 
   const dir = new THREE.Vector3(
@@ -704,10 +763,8 @@ function onMessage(m) {
       const from = r ? r.pos.clone().add(new THREE.Vector3(0, 1.3, 0)) : new THREE.Vector3(...m.o);
       const to = new THREE.Vector3(...m.e);
       tracer(from, to);
-      const rel = from.clone().sub(camera.position);
-      const dist = rel.length();
-      const right = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
-      sfx.shot(Math.max(0.06, 1 - dist / 70) * 0.7, dist > 0.1 ? rel.normalize().dot(right) * 0.8 : 0);
+      const s = spatial(from, 70);
+      sfx.shot(Math.max(0.06, Math.sqrt(s.vol)) * 0.7, s.pan);
       break;
     }
     case 'dmg':
@@ -1015,6 +1072,7 @@ let bob = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000);
+  const frameDt = dt;
   last = now;
 
   if (inGame) {
@@ -1057,7 +1115,7 @@ function frame(now) {
     camera.rotation.set(me.pitch, me.yaw, 0);
 
     const rt = now - INTERP_MS;
-    for (const r of remotes.values()) r.update(rt, now);
+    for (const r of remotes.values()) r.update(rt, now, frameDt);
 
     // 枪模：走路晃动 + 后坐力 + 换弹动画
     const horiz = Math.hypot(me.vel.x, me.vel.z);
@@ -1078,7 +1136,7 @@ function frame(now) {
     bar.classList.toggle('on', reloading);
     if (reloading) bar.firstElementChild.style.width = `${(1 - (me.reloadUntil - now) / RELOAD_MS) * 100}%`;
 
-    const gap = 6 + (me.bloom + Math.hypot(me.vel.x, me.vel.z) / RUN * 0.025 + (me.onGround ? 0 : 0.05)) * 300;
+    const gap = 6 + (me.bloom + Math.hypot(me.vel.x, me.vel.z) / WALK * 0.025 + (me.onGround ? 0 : 0.05)) * 300;
     $('crosshair').style.setProperty('--gap', `${gap.toFixed(1)}px`);
   } else {
     // 菜单背景：镜头绕场缓慢旋转

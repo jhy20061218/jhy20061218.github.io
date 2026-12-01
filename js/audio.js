@@ -67,6 +67,36 @@ export function shot(vol = 1, pan = 0) {
   o.stop(t + 0.12);
 }
 
+// 脚步声：低频闷响 + 一点鞋底摩擦的噪声，每步音高略有随机
+export function step(vol = 0.5, pan = 0) {
+  if (!ensure() || vol <= 0.01) return;
+  const t = ctx.currentTime;
+  const dest = out(pan);
+
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.playbackRate.value = 0.8 + Math.random() * 0.4;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = 380 + Math.random() * 220;
+  f.Q.value = 1.2;
+  const g = ctx.createGain();
+  env(g, t, 0.9 * vol, 0.08);
+  src.connect(f).connect(g).connect(dest);
+  src.start(t, Math.random() * 0.2);
+  src.stop(t + 0.1);
+
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(95 + Math.random() * 20, t);
+  o.frequency.exponentialRampToValueAtTime(50, t + 0.06);
+  const g2 = ctx.createGain();
+  env(g2, t, 0.6 * vol, 0.07);
+  o.connect(g2).connect(dest);
+  o.start(t);
+  o.stop(t + 0.09);
+}
+
 function beep(freq, start, dur, vol, type = 'square') {
   const t = ctx.currentTime + start;
   const o = ctx.createOscillator();
