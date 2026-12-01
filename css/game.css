@@ -116,4 +116,5 @@ button.wide { width: 100%; margin-top: 4px; }
     linear-gradient(#000, #000) center / 1px 100% no-repeat,
     radial-gradient(circle at center, transparent 0, transparent 34vmin, #000 34.3vmin); }
 
-/* 自瞄提示 */
+.credits { margin: 10px 0 0; font-size: 12px; }
+.credits a { color: var(--muted); }

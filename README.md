@@ -16,6 +16,8 @@
 | `js/map.js` | 地图（轴对齐方块）、出生点、射线检测 |
 | `js/weapon-stats.js` | 武器数值（伤害、射速、弹匣……），**服务器也 import 这个文件**，改完要重新部署服务器 |
 | `js/viewmodels.js` | 第一人称枪/刀模型、检视和挥刀动画 |
+| `assets/models/` | 网上下载的两把刀模型（见下方署名） |
+| `js/vendor/GLTFLoader.js` | three.js 的 glTF 加载器（r160，加载上面的模型） |
 | `js/audio.js` | WebAudio 合成音效 |
 | `js/vendor/three.module.min.js` | three.js r160 |
 | `game-server/` | 联机服务器：Cloudflare Worker + Durable Objects，每个房间码一个实例 |
@@ -45,3 +47,8 @@ cd game-server && npx wrangler dev --port 8787    # 联机服务器
 ```bash
 git checkout backup-site-2026-12-01
 ```
+
+## 模型署名
+
+- [Butterfly Knife](https://poly.pizza/m/FnD4lI5Wz1) by Ginsta，CC-BY 3.0，来自 Poly Pizza（换了材质，加了把手翻转动画）
+- [KA-BAR](https://poly.pizza/m/bAaO335d6A) by Pichuliru，CC0，来自 Poly Pizza（换了材质）

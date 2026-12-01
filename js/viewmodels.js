@@ -1,6 +1,7 @@
 // 第一人称武器模型 + 检视/攻击动画。全部用简单几何体拼出来（不需要模型文件）。
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
 
 const M = {
   dark: new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.5, metalness: 0.4 }),
@@ -70,13 +71,19 @@ const GUN_BUILDERS = {
     return { sight: [0, 0.055, -0.03], muzzle: [0, 0.01, -0.29] };
   },
   shotgun(g) {
-    box(g, 0.075, 0.085, 0.42, 0, 0, -0.02);
-    cyl(g, 0.02, 0.38, 0, 0.02, -0.4);
-    box(g, 0.06, 0.055, 0.15, 0, -0.035, -0.3, M.wood);
-    box(g, 0.06, 0.1, 0.22, 0, -0.04, 0.27, M.wood);
+    box(g, 0.07, 0.07, 0.4, 0, -0.01, -0.02);
+    cyl(g, 0.02, 0.38, 0, 0.008, -0.4);
+    box(g, 0.06, 0.05, 0.15, 0, -0.045, -0.3, M.wood);
+    box(g, 0.06, 0.1, 0.22, 0, -0.055, 0.27, M.wood);
     box(g, 0.05, 0.1, 0.045, 0, -0.08, 0.1);
-    box(g, 0.01, 0.012, 0.01, 0, 0.046, -0.57, M.yellow);
-    return { sight: [0, 0.048, -0.1], muzzle: [0, 0.02, -0.6] };
+    // 高位鬼环照门 + 准星柱：瞄具抬高，开镜时枪身在画面下方，不挡视线
+    box(g, 0.01, 0.04, 0.02, 0, 0.042, -0.02, M.black);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0025, 8, 20), M.black);
+    ring.position.set(0, 0.072, -0.02);
+    g.add(ring);
+    box(g, 0.006, 0.05, 0.01, 0, 0.045, -0.57, M.black);
+    box(g, 0.007, 0.007, 0.008, 0, 0.072, -0.57, M.yellow);
+    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.6], adsZ: 0.5 };
   },
   sniper(g) {
     box(g, 0.07, 0.085, 0.5, 0, 0, 0);
@@ -91,14 +98,20 @@ const GUN_BUILDERS = {
     return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.74] };
   },
   lmg(g) {
-    box(g, 0.1, 0.12, 0.48, 0, 0, 0);
-    cyl(g, 0.022, 0.32, 0, 0.02, -0.4);
-    box(g, 0.1, 0.11, 0.13, 0, -0.11, -0.05, M.green);
-    box(g, 0.02, 0.04, 0.18, 0, 0.08, -0.02, M.black);
+    box(g, 0.09, 0.1, 0.48, 0, -0.015, 0);
+    cyl(g, 0.022, 0.32, 0, 0.005, -0.4);
+    box(g, 0.1, 0.11, 0.13, 0, -0.12, -0.05, M.green);
+    box(g, 0.025, 0.012, 0.3, 0, 0.041, -0.02, M.black); // 顶部导轨（原来的提把会挡住视线，去掉了）
+    box(g, 0.012, 0.03, 0.1, 0.05, 0.0, -0.08, M.black); // 侧面提把，放到右边
     box(g, 0.06, 0.12, 0.05, 0, -0.1, 0.12);
-    box(g, 0.07, 0.1, 0.2, 0, -0.02, 0.32, M.black);
-    ironSight(g, 0.075, 0.14, -0.2);
-    return { sight: [0, 0.078, 0], muzzle: [0, 0.02, -0.57] };
+    box(g, 0.07, 0.1, 0.2, 0, -0.03, 0.32, M.black);
+    // 高位觇孔照门 + 准星柱
+    box(g, 0.012, 0.04, 0.02, 0, 0.065, 0.1, M.black);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.003, 8, 20), M.black);
+    ring.position.set(0, 0.095, 0.1);
+    g.add(ring);
+    box(g, 0.006, 0.05, 0.01, 0, 0.07, -0.35, M.black);
+    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.57], adsZ: 0.42 };
   },
   pistol(g) {
     box(g, 0.042, 0.05, 0.2, 0, 0, -0.05);
@@ -127,8 +140,8 @@ export function buildGun(id) {
   flash.position.set(...spec.muzzle);
   group.add(flash);
   const sight = new THREE.Vector3(...spec.sight);
-  // 开镜时把瞄具中心放到镜头正前方 0.36 米处
-  const ads = new THREE.Vector3(0, -sight.y, -0.36 - sight.z);
+  // 开镜时把瞄具中心放到镜头正前方 adsZ 米处（长枪放远一点，枪身才不会挡住画面）
+  const ads = new THREE.Vector3(0, -sight.y, -(spec.adsZ || 0.36) - sight.z);
   const rest = new THREE.Vector3(...(spec.rest || [0.2, -0.2, -0.45]));
   return { id, kind: 'gun', group, flash, ads, rest, muzzle: new THREE.Vector3(...spec.muzzle) };
 }
@@ -314,12 +327,95 @@ function buildHand(group) {
   group.add(sleeve);
 }
 
+// ---------- 网上下载的刀模型（Poly Pizza） ----------
+// rot：把模型转成“刀形空间”（+X 刀尖、+Y 刀背、Z 厚度）；len：整把刀的长度；handle：刀柄长度
+// mats：按模型里的材质名换成我们的金属/塑料材质（原模型是纯色平涂，换了才有反光）
+const EXT_KNIVES = {
+  kabar: {
+    url: 'assets/models/knife-kabar-pichuliru.glb', rot: [0, 0, -Math.PI / 2], len: 0.31, handle: 0.125,
+    mats: { M_PCL_Flat_White: 'bladeFace', M_PCL_Flat_Black: 'polymer', M_PCL_Flat_Grey_Darker: 'darkSteel', 'M_PCL_Flat_Brown.Wine': 'leather' },
+  },
+  butterfly2: {
+    url: 'assets/models/knife-butterfly-ginsta.glb', rot: [0, 0, 0], len: 0.24, handle: 0.125,
+    mats: { 'Material.001': 'purpleAno', Screw: 'darkSteel' }, blade: 'bladeFace', handles: ['Left Handle', 'Right Handle'],
+  },
+};
+K.leather = new THREE.MeshStandardMaterial({ color: 0x5a3324, roughness: 0.8 });
+K.purpleAno = new THREE.MeshStandardMaterial({ color: 0x8a3fd0, roughness: 0.3, metalness: 0.85 });
+
+const gltfLoader = new GLTFLoader();
+export const EXT_KNIFE_TYPES = Object.keys(EXT_KNIVES);
+
+// obj 在 space 坐标系下的包围盒
+function boxIn(obj, space) {
+  space.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(space.matrixWorld).invert();
+  const box = new THREE.Box3();
+  obj.traverse((o) => {
+    if (!o.isMesh) return;
+    o.geometry.computeBoundingBox();
+    const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    box.union(o.geometry.boundingBox.clone().applyMatrix4(m));
+  });
+  return box;
+}
+
+function loadExternalKnife(type, ss, vm) {
+  const cfg = EXT_KNIVES[type];
+  gltfLoader.load(cfg.url, (gltf) => {
+    const model = gltf.scene;
+    const junk = [];
+    model.traverse((o) => {
+      if (o.isLight || o.isCamera) junk.push(o);
+      if (o.isMesh) {
+        const isBlade = cfg.blade && /blade/i.test(o.name);
+        const key = isBlade ? cfg.blade : cfg.mats[o.material && o.material.name];
+        if (key && K[key]) o.material = K[key];
+      }
+    });
+    for (const o of junk) o.removeFromParent();
+    const holder = new THREE.Group();
+    holder.rotation.set(...cfg.rot);
+    holder.add(model);
+    holder.updateMatrixWorld(true);
+    // 缩放到目标长度，并把刀根放在 x=0、刀柄朝 -X
+    let box = new THREE.Box3().setFromObject(holder);
+    const size = box.getSize(new THREE.Vector3());
+    holder.scale.multiplyScalar(cfg.len / size.x);
+    holder.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(holder);
+    const c = box.getCenter(new THREE.Vector3());
+    holder.position.set(-box.min.x - cfg.handle, 0.013 - c.y, -c.z);
+    ss.add(holder);
+    ss.updateMatrixWorld(true);
+    // 蝴蝶刀：在每片把手靠刀根的一端放一个转轴，检视时可以翻转
+    if (cfg.handles) {
+      const handles = [];
+      cfg.handles.forEach((name, i) => {
+        const h = model.getObjectByName(name);
+        if (!h) return;
+        const hb = boxIn(h, ss);
+        const pivot = new THREE.Group();
+        pivot.position.set(hb.max.x - 0.006, (hb.min.y + hb.max.y) / 2, (hb.min.z + hb.max.z) / 2);
+        pivot.userData.dir = i === 0 ? -1 : 1;
+        ss.add(pivot);
+        ss.updateMatrixWorld(true);
+        pivot.attach(h);
+        handles.push(pivot);
+      });
+      vm.handles = handles;
+    }
+  });
+}
+
 // 每种刀的握持姿势（mount 的旋转）和腰间位置，让刀身露在画面里
 const KNIFE_POSE = {
-  forward: { rot: [0.2, -0.3, 0.95], rest: [0.17, -0.165, -0.36] },
-  reverse: { rot: [-0.8, -0.35, 0.9], rest: [0.16, -0.085, -0.4] },
-  butterfly: { rot: [0.2, -0.3, 0.95], rest: [0.17, -0.165, -0.36] },
-  karambit: { rot: [0.35, -0.3, 1.25], rest: [0.16, -0.14, -0.36] },
+  forward: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
+  reverse: { rot: [-0.55, -0.35, 0.75], rest: [0.2, -0.05, -0.42] },
+  butterfly: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
+  karambit: { rot: [0.6, -0.15, 0.6], rest: [0.17, -0.13, -0.36] },
+  kabar: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
+  butterfly2: { rot: [0.2, -0.3, 0.95], rest: [0.23, -0.165, -0.36] },
 };
 
 export function buildKnife(type) {
@@ -339,15 +435,17 @@ export function buildKnife(type) {
   const ss = new THREE.Group();
   ss.position.set(0.055, -0.012, 0); // 让刀柄中心落在手心
   orient.add(ss);
-  const extra = KNIFE_BUILDERS[type](ss);
-  return { id: 'knife', type, kind: 'knife', group, knife: twirl, rest: new THREE.Vector3(...KNIFE_POSE[type].rest), ...extra };
+  const vm = { id: 'knife', type, kind: 'knife', group, knife: twirl, rest: new THREE.Vector3(...KNIFE_POSE[type].rest) };
+  if (EXT_KNIVES[type]) loadExternalKnife(type, ss, vm);
+  else Object.assign(vm, KNIFE_BUILDERS[type](ss));
+  return vm;
 }
 
 // ---------- 动画 ----------
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 // 检视动画：t 从 0 到 1。直接改模型的 position/rotation 偏移（在默认姿态基础上）
-export const INSPECT_MS = { gun: 2600, forward: 2400, reverse: 2400, butterfly: 3000, karambit: 2600 };
+export const INSPECT_MS = { gun: 2600, forward: 2400, reverse: 2400, butterfly: 3000, karambit: 2600, kabar: 2400, butterfly2: 3000 };
 
 export function applyInspect(vm, t, pos, rot) {
   const a = Math.sin(Math.PI * Math.min(1, t * 1.1)); // 进出过渡
@@ -364,7 +462,7 @@ export function applyInspect(vm, t, pos, rot) {
   }
   pos.x -= a * 0.07;
   pos.y += a * 0.05;
-  switch (vm.type) {
+  switch ({ kabar: 'forward', butterfly2: 'butterfly' }[vm.type] || vm.type) {
     case 'forward':
       // 刀在手里转一圈，然后翻面看刀刃
       vm.knife.rotation.x = ease(Math.min(1, t / 0.45)) * Math.PI * 2;
@@ -378,6 +476,7 @@ export function applyInspect(vm, t, pos, rot) {
       rot.y += a * 0.5;
       break;
     case 'butterfly': {
+      if (!vm.handles) break;
       // 把手开合三次，整体跟着甩
       const flips = 3;
       const ph = (t * flips) % 1;

@@ -1,8 +1,8 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=7';
-import * as sfx from './audio.js?v=7';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=7';
-import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, INSPECT_MS } from './viewmodels.js?v=7';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=8';
+import * as sfx from './audio.js?v=8';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=8';
+import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, INSPECT_MS } from './viewmodels.js?v=8';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);

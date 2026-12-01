@@ -63,6 +63,8 @@ export const KNIVES = {
   reverse: '反手刀',
   butterfly: '蝴蝶刀',
   karambit: '爪刀',
+  kabar: 'KA-BAR（网上模型）',
+  butterfly2: '蝴蝶刀（网上模型）',
 };
 
 // 伤害随距离衰减
