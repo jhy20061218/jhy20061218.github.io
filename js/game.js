@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js';
-import * as sfx from './audio.js';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=4';
+import * as sfx from './audio.js?v=4';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -492,7 +492,7 @@ function physics(dt) {
     me.stepDist += horiz * dt;
     if (me.stepDist >= STEP_LEN) {
       me.stepDist = 0;
-      sfx.step(0.45, 0);
+      sfx.step(0.5, 0);
     }
   } else if (horiz < 1) {
     me.stepDist = Math.min(me.stepDist, STEP_LEN * 0.6);
@@ -506,7 +506,7 @@ function spatial(pos, range) {
   const dist = rel.length();
   const vol = Math.max(0, 1 - dist / range);
   const pan = dist > 0.1 ? (rel.x * Math.cos(me.yaw) - rel.z * Math.sin(me.yaw)) / dist * 0.8 : 0;
-  return { vol: vol * vol, pan };
+  return { vol, pan };
 }
 const tmpS = new THREE.Vector3();
 
@@ -764,7 +764,7 @@ function onMessage(m) {
       const to = new THREE.Vector3(...m.e);
       tracer(from, to);
       const s = spatial(from, 70);
-      sfx.shot(Math.max(0.06, Math.sqrt(s.vol)) * 0.7, s.pan);
+      sfx.shot(Math.max(0.06, s.vol) * 0.7, s.pan);
       break;
     }
     case 'dmg':

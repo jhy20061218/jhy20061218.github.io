@@ -32,6 +32,7 @@ cd game-server && npx wrangler dev --port 8787    # 联机服务器
 ## 部署
 
 - 页面：推送到 `main`，GitHub Pages 自动发布
+  - 改了 JS/CSS 后，把 `index.html` 和 `js/game.js` 里的 `?v=数字` 一起加 1，避免浏览器用旧缓存
 - 服务器：`cd game-server && npx wrangler deploy`
 
 ## 旧网站
