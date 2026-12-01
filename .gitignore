@@ -3,3 +3,4 @@
 Thumbs.db
 .wrangler/
 node_modules/
+.fuse_hidden*
