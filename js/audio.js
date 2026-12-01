@@ -67,35 +67,75 @@ export function shot(vol = 1, pan = 0) {
   o.stop(t + 0.12);
 }
 
-// 脚步声：鞋底擦地的中高频噪声 + 中频“咚”，每步音高略有随机。
-// 频率放在 150Hz 以上，笔记本扬声器和耳机都能放出来。
-export function step(vol = 0.5, pan = 0) {
+// 脚步声：预先合成几种“鞋跟 + 鞋尖”两段式的踩地声（类似硬底鞋踩水泥地），
+// 播放时随机挑一个、微调音高，避免听起来像机器重复。
+let stepBufs = null;
+let lastStep = -1;
+
+function makeSteps() {
+  const sr = ctx.sampleRate;
+  const bufs = [];
+  for (let v = 0; v < 8; v++) {
+    const len = Math.floor(sr * 0.3);
+    const buf = ctx.createBuffer(1, len, sr);
+    const d = buf.getChannelData(0);
+    const impact = (start, amp, bright, thumpHz) => {
+      const s0 = Math.floor(start * sr);
+      const a = 1 - Math.exp((-2 * Math.PI * bright) / sr);
+      const n = Math.floor(0.1 * sr);
+      let lp = 0;
+      for (let i = 0; i < n && s0 + i < len; i++) {
+        const t = i / sr;
+        const att = Math.min(1, t / 0.0012);
+        const crack = att * Math.exp(-t / 0.009); // 鞋底拍地的脆响
+        const body = att * Math.exp(-t / 0.03); // 地面的闷响
+        const x = Math.random() * 2 - 1;
+        lp += a * (x - lp);
+        let smp = lp * crack * 1.8 + x * crack * 0.22;
+        smp += Math.sin(2 * Math.PI * thumpHz * t * (1 - t * 3)) * body * 0.6;
+        if (Math.random() < 0.025) smp += (Math.random() * 2 - 1) * 0.45 * Math.exp(-t / 0.04); // 砂砾摩擦
+        d[s0 + i] += smp * amp;
+      }
+    };
+    const bright = 1600 + Math.random() * 1800;
+    const thump = 140 + Math.random() * 70;
+    impact(0, 1, bright, thump); // 鞋跟
+    impact(0.045 + Math.random() * 0.035, 0.45 + Math.random() * 0.25, bright * 1.4, thump * 1.25); // 鞋尖
+    // 去直流 + 归一化
+    const k = Math.exp((-2 * Math.PI * 70) / sr);
+    let px = 0;
+    let y = 0;
+    let peak = 0;
+    for (let i = 0; i < len; i++) {
+      y = k * (y + d[i] - px);
+      px = d[i];
+      d[i] = y;
+      peak = Math.max(peak, Math.abs(y));
+    }
+    for (let i = 0; i < len; i++) d[i] *= 0.9 / peak;
+    bufs.push(buf);
+  }
+  return bufs;
+}
+
+// vol: 0~1；pan: -1 左 ~ 1 右；muffle: 0~1，越远越闷
+export function step(vol = 0.5, pan = 0, muffle = 0) {
   if (!ensure() || vol <= 0.01) return;
-  const t = ctx.currentTime;
-  const dest = out(pan);
+  if (!stepBufs) stepBufs = makeSteps();
+  let i = Math.floor(Math.random() * stepBufs.length);
+  if (i === lastStep) i = (i + 1) % stepBufs.length;
+  lastStep = i;
 
   const src = ctx.createBufferSource();
-  src.buffer = noise;
-  src.playbackRate.value = 0.85 + Math.random() * 0.3;
+  src.buffer = stepBufs[i];
+  src.playbackRate.value = 0.93 + Math.random() * 0.14;
   const f = ctx.createBiquadFilter();
-  f.type = 'bandpass';
-  f.frequency.value = 900 + Math.random() * 500;
-  f.Q.value = 0.7;
+  f.type = 'lowpass';
+  f.frequency.value = 14000 - Math.min(1, muffle) * 12000;
   const g = ctx.createGain();
-  env(g, t, 2.6 * vol, 0.09);
-  src.connect(f).connect(g).connect(dest);
-  src.start(t, Math.random() * 0.2);
-  src.stop(t + 0.11);
-
-  const o = ctx.createOscillator();
-  o.type = 'triangle';
-  o.frequency.setValueAtTime(210 + Math.random() * 40, t);
-  o.frequency.exponentialRampToValueAtTime(120, t + 0.06);
-  const g2 = ctx.createGain();
-  env(g2, t, 0.9 * vol, 0.07);
-  o.connect(g2).connect(dest);
-  o.start(t);
-  o.stop(t + 0.09);
+  g.gain.value = vol * 1.4;
+  src.connect(f).connect(g).connect(out(pan));
+  src.start();
 }
 
 function beep(freq, start, dur, vol, type = 'square') {

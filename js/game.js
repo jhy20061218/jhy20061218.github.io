@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=4';
-import * as sfx from './audio.js?v=4';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=5';
+import * as sfx from './audio.js?v=5';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -14,8 +14,17 @@ const QUIET = 3.0; // 按住 Shift 静步：慢、没有脚步声
 const STEP_SPEED = 4.0; // 水平速度超过这个才会发出脚步声
 const STEP_LEN = 2.1; // 每走多少米响一步
 const STEP_RANGE = 38; // 脚步声能传多远（米）
-const ACCEL_GROUND = 70;
-const ACCEL_AIR = 14;
+// 移动手感（类似 CS 的地面摩擦 + 加速度模型）：
+// 松开按键靠摩擦慢慢停（约 0.5 秒），按反方向键可以快速急停（约 0.1 秒）
+const GROUND_ACCEL = 6.5; // 加速度 = 它 × 目标速度（每秒）
+const FRICTION = 4.0;
+const STOP_SPEED = 2.0; // 低于这个速度时按固定减速度刹停，避免无限滑行
+const AIR_ACCEL = 4; // 空中加速度（A/D + 甩鼠标可以空中转向）
+const AIR_WISH_CAP = 1.2;
+const AIR_TURN = 2.6; // 空中按住方向键时，速度方向向按键方向转动的角速度（弧度/秒）
+const ADS_FOV = 38;
+const HIP_FOV = 78;
+const ADS_SPEED = 0.8; // 开镜时移动速度倍率
 const GRAVITY = 22;
 const JUMP_V = 7.6;
 const MAG = 30;
@@ -179,6 +188,21 @@ flash.position.set(0, 0.015, -0.45);
 flash.visible = false;
 gun.add(flash);
 
+// 红点瞄具：开镜时红点正好落在屏幕中心
+const GUN_ADS = new THREE.Vector3(0, -0.083, -0.3);
+{
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.4, metalness: 0.5 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.004, 8, 24), frameMat);
+  ring.position.set(0, 0.083, -0.06);
+  gun.add(ring);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 0.04), frameMat);
+  base.position.set(0, 0.055, -0.06);
+  gun.add(base);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 12), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
+  dot.position.set(0, 0.083, -0.062);
+  gun.add(dot);
+}
+
 // ---------- 其他玩家 ----------
 const remotes = new Map(); // id -> Remote
 const info = new Map(); // id -> { name, color, k, d, alive }
@@ -303,7 +327,7 @@ class Remote {
       if (this.stepDist >= STEP_LEN) {
         this.stepDist = 0;
         const s = spatial(this.pos, STEP_RANGE);
-        if (s.vol > 0) sfx.step(s.vol * 0.9, s.pan);
+        if (s.vol > 0) sfx.step(s.vol * 0.6, s.pan, 1 - s.vol);
       }
     } else if (d / dt < 1) {
       this.stepDist = Math.min(this.stepDist, STEP_LEN * 0.6);
@@ -386,6 +410,8 @@ const me = {
   kick: 0,
   recoil: 0, // 尚未回落的后坐力抬枪量
   stepDist: 0,
+  adsHeld: false,
+  ads: 0, // 0 = 腰射，1 = 完全开镜
 };
 
 const keys = new Set();
@@ -447,17 +473,40 @@ function physics(dt) {
   const cos = Math.cos(me.yaw);
   const wx = fx * cos + fz * sin;
   const wz = -fx * sin + fz * cos;
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? QUIET : WALK;
-  const accel = (me.onGround ? ACCEL_GROUND : ACCEL_AIR) * dt;
+  const moving = fx !== 0 || fz !== 0;
+  let speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? QUIET : WALK;
+  if (me.ads > 0.5) speed *= ADS_SPEED;
 
-  const tx = wx * speed - me.vel.x;
-  const tz = wz * speed - me.vel.z;
-  const tl = Math.hypot(tx, tz);
-  if (tl > 0) {
-    const k = Math.min(1, accel / tl);
-    if (me.onGround || fx || fz) {
-      me.vel.x += tx * k;
-      me.vel.z += tz * k;
+  if (me.onGround) {
+    // 摩擦：速度越快减得越多；低速时按 STOP_SPEED 刹停
+    const v = Math.hypot(me.vel.x, me.vel.z);
+    if (v > 0) {
+      const drop = Math.max(v, STOP_SPEED) * FRICTION * dt;
+      const k = Math.max(0, v - drop) / v;
+      me.vel.x *= k;
+      me.vel.z *= k;
+    }
+    if (moving) accelerate(wx, wz, speed, GROUND_ACCEL * speed, dt);
+  } else if (moving) {
+    // 空中：先把速度方向往按键方向转一点（直观的转向），再做 CS 式空中加速（可空中扫射转向）
+    const v = Math.hypot(me.vel.x, me.vel.z);
+    if (v > 0.5) {
+      const cur = Math.atan2(me.vel.z, me.vel.x);
+      let diff = Math.atan2(wz, wx) - cur;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      if (Math.abs(diff) < 1.75) {
+        const turn = Math.sign(diff) * Math.min(Math.abs(diff), AIR_TURN * dt);
+        me.vel.x = Math.cos(cur + turn) * v;
+        me.vel.z = Math.sin(cur + turn) * v;
+      }
+    }
+    accelerate(wx, wz, Math.min(speed, AIR_WISH_CAP), AIR_ACCEL * speed, dt);
+    // 防止连跳越跳越快
+    const cap = WALK * 1.05;
+    const nv = Math.hypot(me.vel.x, me.vel.z);
+    if (nv > cap) {
+      me.vel.x *= cap / nv;
+      me.vel.z *= cap / nv;
     }
   }
 
@@ -484,7 +533,7 @@ function physics(dt) {
   // 自己的脚步声 / 落地声
   if (!me.alive) return;
   if (me.onGround && !wasGround && fallV < -6) {
-    sfx.step(0.6, 0);
+    sfx.step(0.55, 0);
     me.stepDist = 0;
   }
   const horiz = Math.hypot(me.vel.x, me.vel.z);
@@ -492,11 +541,30 @@ function physics(dt) {
     me.stepDist += horiz * dt;
     if (me.stepDist >= STEP_LEN) {
       me.stepDist = 0;
-      sfx.step(0.5, 0);
+      sfx.step(0.42, 0);
     }
   } else if (horiz < 1) {
     me.stepDist = Math.min(me.stepDist, STEP_LEN * 0.6);
   }
+}
+
+// 沿 (wx, wz) 方向加速，直到该方向上的速度达到 wishSpeed
+function accelerate(wx, wz, wishSpeed, accel, dt) {
+  const cur = me.vel.x * wx + me.vel.z * wz;
+  const add = wishSpeed - cur;
+  if (add <= 0) return;
+  const a = Math.min(accel * dt, add);
+  me.vel.x += a * wx;
+  me.vel.z += a * wz;
+}
+
+// 当前弹道散布（弧度）：移动越快越不准，空中最不准，开镜更准
+function currentSpread() {
+  const horiz = Math.hypot(me.vel.x, me.vel.z);
+  const moveK = Math.max(0, Math.min(1, (horiz - 1.0) / (WALK - 1.0)));
+  let s = 0.002 + me.bloom + moveK * 0.075 + (me.onGround ? 0 : 0.12);
+  s = s * (1 - me.ads * 0.55) + (1 - me.ads) * 0.004;
+  return s;
 }
 
 // 声源相对自己的音量（按距离衰减）和左右声道
@@ -526,15 +594,14 @@ function tryFire(now) {
   me.lastFire = now;
   me.ammo--;
 
-  const horiz = Math.hypot(me.vel.x, me.vel.z);
-  const spread = 0.003 + me.bloom + (horiz / WALK) * 0.025 + (me.onGround ? 0 : 0.05);
-  me.bloom = Math.min(0.03, me.bloom + 0.004);
+  const spread = currentSpread();
+  me.bloom = Math.min(0.035, me.bloom + 0.0045);
 
-  const dir = new THREE.Vector3(
-    (Math.random() - 0.5) * 2 * spread,
-    (Math.random() - 0.5) * 2 * spread,
-    -1,
-  ).normalize().applyQuaternion(camera.quaternion);
+  // 在散布圆内随机取一点（偏向中心），每一枪都不一样
+  const ang = Math.random() * Math.PI * 2;
+  const rad = spread * Math.random();
+  const dir = new THREE.Vector3(Math.cos(ang) * rad, Math.sin(ang) * rad, -1)
+    .normalize().applyQuaternion(camera.quaternion);
   const o = camera.position.clone();
   const oa = [o.x, o.y, o.z];
   const da = [dir.x, dir.y, dir.z];
@@ -555,7 +622,7 @@ function tryFire(now) {
   send({ t: 'f', o: oa.map(r3), e: [end.x, end.y, end.z].map(r3), hit: hitId, hs: head });
 
   // 视觉 / 听觉反馈
-  const muzzle = camera.localToWorld(tmpV.set(0.2, -0.17, -0.9)).clone();
+  const muzzle = camera.localToWorld(tmpV.set(0.2 * (1 - me.ads), -0.17 + 0.11 * me.ads, -0.9)).clone();
   tracer(muzzle, end);
   if (hitId) {
     spark(end, 0xff3b3b);
@@ -940,9 +1007,13 @@ if (noWebGL) {
   setStatus('你的浏览器没有开启 WebGL（3D 显示），玩不了。试试换 Chrome / Edge，或在设置里打开“硬件加速”。', true);
   if (!LOCAL) $('play').disabled = true;
 }
-if (LOCAL) window.__fps = { me, remotes, info, onMessage, send, tryFire, camera, setLocked(v) { locked = v; }, get ws() { return ws; } };
+if (LOCAL) window.__fps = { me, remotes, info, onMessage, send, tryFire, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
 
 $('room').addEventListener('input', updateShare);
+$('test-step').addEventListener('click', () => {
+  sfx.unlock();
+  for (let i = 0; i < 4; i++) setTimeout(() => sfx.step(0.42, i % 2 ? 0.25 : -0.25), i * 340);
+});
 $('random-room').addEventListener('click', () => { $('room').value = randomRoom(); updateShare(); });
 $('sens').addEventListener('input', () => {
   sens = Number($('sens').value);
@@ -995,15 +1066,23 @@ document.addEventListener('pointerlockchange', () => {
 
 document.addEventListener('mousemove', (e) => {
   if (!locked || !me.alive) return;
-  const k = 0.0022 * sens;
+  const k = 0.0022 * sens * (camera.fov / HIP_FOV); // 开镜时灵敏度按视角缩小
   me.yaw -= e.movementX * k;
   me.pitch -= e.movementY * k;
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
   // 玩家自己往下压枪时，抵消待回落的后坐力，避免回落过头
   if (e.movementY > 0) me.recoil = Math.max(0, me.recoil - e.movementY * k);
 });
-document.addEventListener('mousedown', (e) => { if (locked && e.button === 0) mouseDown = true; });
-document.addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; });
+document.addEventListener('mousedown', (e) => {
+  if (!locked) return;
+  if (e.button === 0) mouseDown = true;
+  if (e.button === 2) me.adsHeld = true;
+});
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 0) mouseDown = false;
+  if (e.button === 2) me.adsHeld = false;
+});
+document.addEventListener('contextmenu', (e) => { if (inGame) e.preventDefault(); });
 
 function openChat() {
   chatOpen = true;
@@ -1114,6 +1193,19 @@ function frame(now) {
     }
     camera.rotation.set(me.pitch, me.yaw, 0);
 
+    // 开镜：右键按住；换弹/死亡时自动退镜
+    const adsTarget = me.adsHeld && me.alive && locked && !(me.reloadUntil > now) ? 1 : 0;
+    me.ads += (adsTarget - me.ads) * Math.min(1, frameDt * 14);
+    if (Math.abs(me.ads - adsTarget) < 0.001) me.ads = adsTarget;
+    const fov = HIP_FOV + (ADS_FOV - HIP_FOV) * me.ads;
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      gunCamera.fov = 60 - 15 * me.ads;
+      gunCamera.updateProjectionMatrix();
+    }
+    $('crosshair').style.opacity = String(1 - me.ads);
+
     const rt = now - INTERP_MS;
     for (const r of remotes.values()) r.update(rt, now, frameDt);
 
@@ -1123,11 +1215,11 @@ function frame(now) {
     me.kick = Math.max(0, me.kick - 0.15);
     const reloading = me.reloadUntil > now;
     const rk = reloading ? Math.sin(((me.reloadUntil - now) / RELOAD_MS) * Math.PI) : 0;
-    gun.position.set(
-      GUN_REST.x + Math.sin(bob) * 0.012 * (horiz / WALK),
-      GUN_REST.y + Math.abs(Math.cos(bob)) * 0.012 * (horiz / WALK) - rk * 0.15,
-      GUN_REST.z + me.kick * 0.06,
-    );
+    const sway = 0.012 * (horiz / WALK) * (1 - me.ads * 0.8);
+    gun.position.lerpVectors(GUN_REST, GUN_ADS, me.ads);
+    gun.position.x += Math.sin(bob) * sway;
+    gun.position.y += Math.abs(Math.cos(bob)) * sway - rk * 0.15;
+    gun.position.z += me.kick * (0.06 - me.ads * 0.035);
     gun.rotation.set(me.kick * 0.08 - rk * 0.6, 0, rk * 0.3);
     gun.visible = me.alive;
     if (flash.visible && now - me.lastFire > 45) flash.visible = false;
@@ -1136,7 +1228,7 @@ function frame(now) {
     bar.classList.toggle('on', reloading);
     if (reloading) bar.firstElementChild.style.width = `${(1 - (me.reloadUntil - now) / RELOAD_MS) * 100}%`;
 
-    const gap = 6 + (me.bloom + Math.hypot(me.vel.x, me.vel.z) / WALK * 0.025 + (me.onGround ? 0 : 0.05)) * 300;
+    const gap = 4 + currentSpread() * 260;
     $('crosshair').style.setProperty('--gap', `${gap.toFixed(1)}px`);
   } else {
     // 菜单背景：镜头绕场缓慢旋转

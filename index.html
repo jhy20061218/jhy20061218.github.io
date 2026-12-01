@@ -11,7 +11,7 @@
   <meta property="og:description" content="和朋友一起玩的网页 FPS：输入同一个房间码就能对战。" />
   <meta name="theme-color" content="#0b0d12" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="css/game.css?v=4" />
+  <link rel="stylesheet" href="css/game.css?v=5" />
 </head>
 <body>
   <div id="view"></div>
@@ -37,6 +37,7 @@
         <span>鼠标灵敏度 <output id="sens-out">1.0</output></span>
         <input id="sens" type="range" min="0.2" max="3" step="0.1" value="1" />
       </label>
+      <p class="sound-test"><button id="test-step" type="button" class="ghost small">试听脚步声</button> 听不到的话检查一下音量和标签页是否静音</p>
 
       <button id="play" type="button" class="primary">进入房间</button>
       <p id="status" class="status" role="status"></p>
@@ -46,7 +47,8 @@
         <summary>操作说明</summary>
         <ul>
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动，<kbd>Shift</kbd> 静步（走得慢，但没有脚步声），<kbd>空格</kbd> 跳</li>
-          <li><kbd>鼠标左键</kbd> 开火（按住连发），<kbd>R</kbd> 换弹</li>
+          <li><kbd>鼠标左键</kbd> 开火（按住连发），<kbd>鼠标右键</kbd> 按住开镜，<kbd>R</kbd> 换弹</li>
+          <li>移动中开枪会散，停稳再打；松开按键会滑一下才停，按反方向键能急停；空中可以用方向键转向</li>
           <li><kbd>Tab</kbd> 看比分，<kbd>T</kbd> 聊天，<kbd>Esc</kbd> 暂停</li>
           <li>爆头 50 伤害，打身体 20；复活后 1.5 秒无敌（开枪会取消）</li>
         </ul>
@@ -86,6 +88,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/game.js?v=4"></script>
+  <script type="module" src="js/game.js?v=5"></script>
 </body>
 </html>
