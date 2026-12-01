@@ -1,5 +1,5 @@
 {
-  "name": "guestbook-worker",
+  "name": "fps-game-server",
   "private": true,
   "type": "module",
   "scripts": {

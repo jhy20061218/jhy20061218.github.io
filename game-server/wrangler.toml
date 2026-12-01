@@ -1,0 +1,19 @@
+# FPS 联机服务器（Cloudflare Workers + Durable Objects）
+# 每个房间码对应一个 Durable Object 实例，负责同步位置、判定伤害、计分。
+name = "fps"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+account_id = "1957476806fe426429803b4d7366f91b"
+
+[vars]
+# 允许连接的网页来源（逗号分隔）；本地开发的 localhost 始终允许
+ALLOWED_ORIGINS = "https://jiahanyi1218.me,https://www.jiahanyi1218.me"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
