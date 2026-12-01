@@ -17,7 +17,7 @@
 | `js/weapon-stats.js` | 武器数值（伤害、射速、弹匣……），**服务器也 import 这个文件**，改完要重新部署服务器 |
 | `js/viewmodels.js` | 第一人称枪/刀/手臂模型，检视、挥刀、切枪、换弹动画 |
 | `js/character.js` | 其他玩家的人物模型（IK 摆手脚），走路/蹲/跳/开枪/换弹/挥刀/切枪/倒地动作 |
-| `assets/models/` | 网上下载的两把刀模型（见下方署名） |
+| `assets/models/` | 网上下载的刀模型（见下方署名） |
 | `js/vendor/GLTFLoader.js` | three.js 的 glTF 加载器（r160，加载上面的模型） |
 | `js/audio.js` | WebAudio 合成音效 |
 | `js/vendor/three.module.min.js` | three.js r160 |
@@ -51,5 +51,4 @@ git checkout backup-site-2026-12-01
 
 ## 模型署名
 
-- [Butterfly Knife](https://poly.pizza/m/FnD4lI5Wz1) by Ginsta，CC-BY 3.0，来自 Poly Pizza（换了材质，加了把手翻转动画）
 - [KA-BAR](https://poly.pizza/m/bAaO335d6A) by Pichuliru，CC0，来自 Poly Pizza（换了材质）

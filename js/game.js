@@ -1,9 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=9';
-import * as sfx from './audio.js?v=9';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=9';
-import { Character } from './character.js?v=9';
-import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=9';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=10';
+import * as sfx from './audio.js?v=10';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=10';
+import { Character } from './character.js?v=10';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=10';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -833,6 +833,7 @@ function switchSlot(slot, now = performance.now()) {
   if (slot === me.slot || !me.alive) return;
   me.prevVM = curVM();
   me.slot = slot;
+  me.twirlStart = slot === 'melee' ? now + DRAW_MS * 0.35 : 0; // 掏刀转刀
   me.drawUntil = now + DRAW_MS;
   me.nextFire = 0; // 切枪动作本身（DRAW_MS）就是冷却
   me.reloadUntil = 0;
@@ -856,6 +857,7 @@ function refillAmmo() {
 function startInspect(now) {
   if (!me.alive || me.reloadUntil > now || me.ads > 0.2 || now < me.drawUntil) return;
   me.inspectStart = now;
+  me.twirlStart = 0;
   sfx.click(0.2);
 }
 
@@ -968,6 +970,7 @@ function meleeAttack(heavy, now) {
   const st = WEAPON_STATS[w];
   me.nextFire = now + st.fireMs;
   // 连续轻击时正手、反手交替
+  me.twirlStart = 0;
   me.meleeAlt = !heavy && me.meleeStart && !me.meleeHeavy && now - me.meleeStart < 900 ? !me.meleeAlt : false;
   me.meleeStart = now;
   me.meleeHeavy = heavy;
@@ -1493,6 +1496,7 @@ function choose(kind, id) {
   if (kind === 'knife') {
     // 刀只是外观，随时生效
     for (const vm of Object.values(knifeModels)) resetInspect(vm);
+    if (me.slot === 'melee') me.twirlStart = now; // 换了刀，拿在手上就转一下
     updateAmmo();
     $('buy-note').textContent = '';
     return;
@@ -1698,6 +1702,7 @@ window.addEventListener('resize', () => {
 // ---------- 自瞄（按住 Caps Lock） ----------
 // 在看得见的人里，挑离准心角度最近的，镜头快速转过去对准胸口
 const tmpPose = new THREE.Vector3();
+const TWIRL_MS = 750; // 掏刀转刀的时长（纯动作，不影响出刀）
 let aimTarget = null;
 function autoAim(dt) {
   aimTarget = null;
@@ -1857,8 +1862,13 @@ function frame(now) {
       } else {
         applyInspect(vm, t, pos, rot);
       }
-    } else if (vm.kind === 'knife' && drawK >= 1) {
-      resetInspect(vm);
+    } else if (vm.kind === 'knife') {
+      const tk = me.twirlStart ? (now - me.twirlStart) / TWIRL_MS : 1;
+      if (tk >= 0 && tk < 1) applyKnifeDraw(vm, tk, pos, rot);
+      else {
+        if (tk >= 1) me.twirlStart = 0;
+        resetInspect(vm);
+      }
     }
     if (me.meleeStart && vm.kind === 'knife') {
       const t = (now - me.meleeStart) / (me.meleeHeavy ? 650 : 380);

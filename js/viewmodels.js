@@ -147,43 +147,71 @@ const HAND = {
   cuff: new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 }),
 };
 
+// 手指是三节关节，可以握拳也可以张开（转刀时张开手，让刀从手旁边转过去，不会穿模）
+const PHALANX = [0.024, 0.019, 0.016];
+const OPEN_CURL = [0.12, 0.15, 0.1];
 export function buildFist(r = 0.016) {
   const g = new THREE.Group();
   // 手掌 + 手背
   const back = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), HAND.glove);
-  back.scale.set(0.017, 0.04, 0.036);
-  back.position.set(r + 0.004, -0.002, 0.022);
+  back.scale.set(0.016, 0.04, 0.036);
+  back.position.set(r + 0.006, -0.002, 0.022);
   g.add(back);
   const pad = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), HAND.pad); // 手背护垫
   pad.scale.set(0.008, 0.032, 0.026);
-  pad.position.set(r + 0.022, 0, 0.022);
+  pad.position.set(r + 0.02, 0, 0.022);
   g.add(pad);
-  // 四根手指：绕着柄弯一圈（食指在 +Y）
-  const fr = r + 0.0085;
+  // 四根手指（食指在 +Y）。关节绕局部 Y 轴弯，正角度往掌心（-X）弯
+  const fingers = [];
   for (let i = 0; i < 4; i++) {
-    const t = 0.0095 - i * 0.0005;
-    const f = new THREE.Mesh(new THREE.TorusGeometry(fr, t, 8, 16, Math.PI * 1.35), HAND.glove);
-    f.rotation.set(-Math.PI / 2, 0, Math.PI * 0.2);
-    f.position.y = 0.027 - i * 0.019;
-    g.add(f);
-    const k = new THREE.Mesh(new THREE.SphereGeometry(t * 1.15, 10, 8), HAND.knuckle);
-    k.position.set(fr * 0.8, f.position.y, -fr * 0.6);
+    const t = 0.0092 - i * 0.0005;
+    const R = r + t + 0.0015;
+    const phi0 = 0.35;
+    const root = new THREE.Group();
+    root.position.set(R * Math.cos(phi0), 0.027 - i * 0.019, -R * Math.sin(phi0));
+    g.add(root);
+    const k = new THREE.Mesh(new THREE.SphereGeometry(t * 1.2, 10, 8), HAND.knuckle);
+    k.position.copy(root.position);
     g.add(k);
+    const joints = [];
+    let parent = root;
+    PHALANX.forEach((L0, j) => {
+      const L = L0 * (1 - i * 0.06);
+      const joint = j === 0 ? root : new THREE.Group();
+      if (j > 0) { joint.position.z = -PHALANX[j - 1] * (1 - i * 0.06); parent.add(joint); }
+      const geo = new THREE.CapsuleGeometry(t, L, 4, 8);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, 0, -L / 2);
+      joint.add(new THREE.Mesh(geo, HAND.glove));
+      joints.push(joint);
+      parent = joint;
+    });
+    // 握拳时每个关节的角度：让手指贴着半径 R 的圆绕过去
+    const d = PHALANX.map((L) => (L * (1 - i * 0.06)) / R);
+    const fist = [phi0 + d[0] / 2, (d[0] + d[1]) / 2, (d[1] + d[2]) / 2];
+    fingers.push({ joints, fist });
   }
-  // 拇指：从掌根绕到食指上方
+  // 拇指：握拳时压在食指上，张开时贴在手的侧面
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.04, 4, 10), HAND.glove);
-  thumb.position.set(-r * 0.6, 0.04, 0.004);
-  thumb.rotation.set(Math.PI / 2 - 0.25, 0, 0.35);
   g.add(thumb);
+  const thumbFist = { p: new THREE.Vector3(-r * 0.6, 0.04, 0.004), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.25, 0, 0.35)) };
+  const thumbOpen = { p: new THREE.Vector3(r + 0.012, 0.05, 0.006), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, 0, -0.2)) };
   // 手腕（前臂从这里接出去）
   const wrist = new THREE.Object3D();
-  wrist.position.set(r + 0.002, -0.006, 0.056);
+  wrist.position.set(r + 0.004, -0.006, 0.056);
   g.add(wrist);
   const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 10), HAND.glove);
   cuff.scale.set(0.85, 1, 0.8);
   cuff.position.copy(wrist.position).add(new THREE.Vector3(0, 0, -0.01));
   g.add(cuff);
   g.userData.wrist = wrist;
+  // c = 1 握拳，0 张开
+  g.userData.setCurl = (c) => {
+    for (const f of fingers) f.joints.forEach((j, n) => { j.rotation.y = OPEN_CURL[n] + (f.fist[n] - OPEN_CURL[n]) * c; });
+    thumb.position.lerpVectors(thumbOpen.p, thumbFist.p, c);
+    thumb.quaternion.slerpQuaternions(thumbOpen.q, thumbFist.q, c);
+  };
+  g.userData.setCurl(1);
   return g;
 }
 
@@ -374,8 +402,11 @@ const KNIFE_BUILDERS = {
     ss.add(ring);
     return {};
   },
-  // 蝴蝶刀：两片镂空把手分别绕刀根两颗销钉翻转，合起来把刀身夹在中间
+  // 蝴蝶刀：安全柄（-Z 那片）一直握在手里；刀身和咬柄（+Z 那片）一起绕安全柄的销钉转，咬柄再绕自己的销钉转
   butterfly(ss) {
+    const swing = new THREE.Group();
+    swing.position.set(0, 0.003, 0); // 安全柄销钉
+    ss.add(swing);
     const b = new THREE.Shape();
     b.moveTo(0, -0.002);
     b.lineTo(0.072, -0.004);
@@ -383,14 +414,12 @@ const KNIFE_BUILDERS = {
     b.quadraticCurveTo(0.103, 0.024, 0.072, 0.026);
     b.lineTo(0, 0.024);
     b.lineTo(0, -0.002);
-    ss.add(extrude(b, 0.0024, [K.bladeFace, K.bladeEdge]));
-    sbox(ss, 0.016, 0.03, 0.004, -0.004, 0.011, 0, K.darkSteel); // 刀根
-    const handles = [];
-    for (const [side, py, dir, mat] of [[1, 0.019, -1, K.blueAno], [-1, 0.003, 1, K.darkSteel]]) {
+    const blade = extrude(b, 0.0024, [K.bladeFace, K.bladeEdge]);
+    blade.position.y = -0.003;
+    swing.add(blade);
+    sbox(swing, 0.016, 0.03, 0.004, -0.004, 0.008, 0, K.darkSteel); // 刀根
+    const handle = (side, mat) => {
       const pivot = new THREE.Group();
-      pivot.position.set(0, py, side * 0.0062);
-      pivot.userData.dir = dir;
-      ss.add(pivot);
       const y0 = side > 0 ? -0.02 : -0.004;
       const h = new THREE.Shape();
       h.moveTo(0.006, y0);
@@ -412,10 +441,16 @@ const KNIFE_BUILDERS = {
       const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.016, 10), K.bladeEdge);
       pin.rotation.x = Math.PI / 2;
       pivot.add(pin);
-      handles.push(pivot);
-    }
-    sbox(ss, 0.008, 0.008, 0.014, -0.122, 0.011, 0, K.bladeEdge); // 锁扣
-    return { handles };
+      return pivot;
+    };
+    const bite = handle(1, K.blueAno);
+    bite.position.set(0, 0.016, 0.0062); // 咬柄销钉（相对安全柄销钉）
+    swing.add(bite);
+    const safe = handle(-1, K.darkSteel);
+    safe.position.set(0, 0.003, -0.0062);
+    ss.add(safe);
+    sbox(safe, 0.008, 0.008, 0.008, -0.122, 0.008, 0.004, K.bladeEdge); // 锁扣
+    return { swing, bite };
   },
   // 爪刀：弧形刀刃 + 尾部指环；检视时绕指环旋转
   karambit(ss) {
@@ -455,30 +490,12 @@ const EXT_KNIVES = {
     url: 'assets/models/knife-kabar-pichuliru.glb', rot: [0, 0, -Math.PI / 2], len: 0.31, handle: 0.125,
     mats: { M_PCL_Flat_White: 'bladeFace', M_PCL_Flat_Black: 'polymer', M_PCL_Flat_Grey_Darker: 'darkSteel', 'M_PCL_Flat_Brown.Wine': 'leather' },
   },
-  butterfly2: {
-    url: 'assets/models/knife-butterfly-ginsta.glb', rot: [0, Math.PI, 0], len: 0.24, handle: 0.125,
-    mats: { 'Material.001': 'purpleAno', Screw: 'darkSteel' }, blade: 'bladeFace', handles: ['Left Handle', 'Right Handle'],
-  },
+
 };
 K.leather = new THREE.MeshStandardMaterial({ color: 0x5a3324, roughness: 0.8 });
-K.purpleAno = new THREE.MeshStandardMaterial({ color: 0x8a3fd0, roughness: 0.3, metalness: 0.85 });
 
 const gltfLoader = new GLTFLoader();
 export const EXT_KNIFE_TYPES = Object.keys(EXT_KNIVES);
-
-// obj 在 space 坐标系下的包围盒
-function boxIn(obj, space) {
-  space.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(space.matrixWorld).invert();
-  const box = new THREE.Box3();
-  obj.traverse((o) => {
-    if (!o.isMesh) return;
-    o.geometry.computeBoundingBox();
-    const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-    box.union(o.geometry.boundingBox.clone().applyMatrix4(m));
-  });
-  return box;
-}
 
 function loadExternalKnife(type, ss, vm) {
   const cfg = EXT_KNIVES[type];
@@ -488,8 +505,7 @@ function loadExternalKnife(type, ss, vm) {
     model.traverse((o) => {
       if (o.isLight || o.isCamera) junk.push(o);
       if (o.isMesh) {
-        const isBlade = cfg.blade && /blade/i.test(o.name);
-        const key = isBlade ? cfg.blade : cfg.mats[o.material && o.material.name];
+        const key = cfg.mats[o.material && o.material.name];
         if (key && K[key]) o.material = K[key];
       }
     });
@@ -508,23 +524,6 @@ function loadExternalKnife(type, ss, vm) {
     holder.position.set(-box.min.x - cfg.handle, 0.013 - c.y, -c.z);
     ss.add(holder);
     ss.updateMatrixWorld(true);
-    // 蝴蝶刀：在每片把手靠刀根的一端放一个转轴，检视时可以翻转
-    if (cfg.handles) {
-      const handles = [];
-      cfg.handles.forEach((name, i) => {
-        const h = model.getObjectByName(name);
-        if (!h) return;
-        const hb = boxIn(h, ss);
-        const pivot = new THREE.Group();
-        pivot.position.set(hb.max.x - 0.006, (hb.min.y + hb.max.y) / 2, (hb.min.z + hb.max.z) / 2);
-        pivot.userData.dir = i === 0 ? -1 : 1;
-        ss.add(pivot);
-        ss.updateMatrixWorld(true);
-        pivot.attach(h);
-        handles.push(pivot);
-      });
-      vm.handles = handles;
-    }
   });
 }
 
@@ -536,16 +535,56 @@ export const KNIFE_POSE = {
   butterfly: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
   karambit: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
   kabar: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
-  butterfly2: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
 };
 
 // 刀形空间里刀柄中心的位置（拳头握在这里）
 const HANDLE_C = [-0.055, 0.013, 0];
 
+// 转刀时：手张开、往刀身平面外侧挪一点（at：手在刀形平面里的位置），刀在平面里转，不会穿过手
+// turns：检视转几圈（蝴蝶刀是开合几次）；draw：掏刀时转几圈
+const SPIN = {
+  forward: { at: [0, 0], turns: 2, draw: 1 },
+  reverse: { at: [0, 0], turns: 2, draw: 1 },
+  kabar: { at: [0, 0], turns: 2, draw: 1 },
+  karambit: { at: [0.03, 0.026], turns: 3, draw: 2 },
+  butterfly: { at: [-0.02, 0], turns: 2, draw: 1 },
+};
+const HAND_OUT = 0.015; // 张开的手离刀身平面多远
+
+// 检视时的展示姿势：刀身平面正对镜头，手在刀后面，刀尖朝左上
+function showcaseQuat(flipped) {
+  const z = new THREE.Vector3(0.25, -0.1, -1).normalize();
+  const x = new THREE.Vector3(...(flipped ? [0.55, -0.8, 0] : [-0.55, 0.8, 0]));
+  x.addScaledVector(z, -x.dot(z)).normalize();
+  const y = new THREE.Vector3().crossVectors(z, x);
+  const qB = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  return qB.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2));
+}
+
 export function poseKnife(vm) {
   const p = KNIFE_POSE[vm.type];
   vm.mount.rotation.set(...p.rot, 'YXZ');
+  vm.qPose = vm.mount.quaternion.clone();
+  vm.qShow = showcaseQuat(!!p.flip);
   vm.rest.set(...p.rest);
+}
+
+// u：转了几圈（可以是小数）；open：手张开程度 0..1
+export function spinKnife(vm, u, open) {
+  const a = u * Math.PI * 2;
+  if (vm.swing) {
+    // 蝴蝶刀：刀身绕安全柄转一圈，咬柄相对刀身再转一圈（看起来甩得很快）
+    vm.swing.rotation.z = a;
+    vm.bite.rotation.z = a;
+  } else if (vm.spin) {
+    vm.spin.rotation.z = -a; // 爪刀：绕指环转
+  } else {
+    vm.knife.rotation.x = -a; // 其他刀：绕刀柄中心在刀身平面里转
+  }
+  const at = SPIN[vm.type].at;
+  const h = vm.handR;
+  h.position.set(at[0] * open, at[1] * open, HAND_OUT * open);
+  h.userData.setCurl(1 - 0.9 * open);
 }
 
 export function buildKnife(type) {
@@ -572,7 +611,7 @@ export function buildKnife(type) {
   const fist = buildFist(0.015);
   placeFist(fist, [0, 0, 0], [1, 0, 0], [0, 1, 0]);
   handOrient.add(fist);
-  const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3() };
+  const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3(), spinTurns: SPIN[type].draw };
   poseKnife(vm);
   if (EXT_KNIVES[type]) loadExternalKnife(type, ss, vm);
   else Object.assign(vm, KNIFE_BUILDERS[type](ss));
@@ -583,7 +622,7 @@ export function buildKnife(type) {
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 // 检视动画：t 从 0 到 1。直接改模型的 position/rotation 偏移（在默认姿态基础上）
-export const INSPECT_MS = { gun: 2600, forward: 2400, reverse: 2400, butterfly: 3000, karambit: 2600, kabar: 2400, butterfly2: 3000 };
+export const INSPECT_MS = { gun: 2600, forward: 2600, reverse: 2600, butterfly: 3200, karambit: 3000, kabar: 2600 };
 
 export function applyInspect(vm, t, pos, rot) {
   const a = Math.sin(Math.PI * Math.min(1, t * 1.1)); // 进出过渡
@@ -598,48 +637,35 @@ export function applyInspect(vm, t, pos, rot) {
     pos.y += a * 0.03;
     return;
   }
-  pos.x -= a * 0.07;
-  pos.y += a * 0.05;
-  switch ({ kabar: 'forward', butterfly2: 'butterfly' }[vm.type] || vm.type) {
-    case 'forward':
-      // 刀在手里转一圈，然后翻面看刀刃
-      vm.knife.rotation.x = ease(Math.min(1, t / 0.45)) * Math.PI * 2;
-      rot.z += a * Math.sin(Math.PI * Math.max(0, (t - 0.45) / 0.55)) * 1.2;
-      rot.y += a * 0.4;
-      break;
-    case 'reverse':
-      // 反手 → 抛起翻成正手看一眼 → 再翻回反手
-      vm.knife.rotation.x = Math.sin(Math.PI * t) * -2.1;
-      rot.z += a * 0.6 * Math.sin(Math.PI * 2 * t);
-      rot.y += a * 0.5;
-      break;
-    case 'butterfly': {
-      if (!vm.handles) break;
-      // 把手开合三次，整体跟着甩
-      const flips = 3;
-      const ph = (t * flips) % 1;
-      const open = Math.sin(Math.PI * ph);
-      for (const h of vm.handles) h.rotation.z = h.userData.dir * open * Math.PI;
-      vm.knife.rotation.z = a * Math.sin(Math.PI * 2 * t * flips) * 0.8;
-      rot.y += a * 0.5;
-      break;
-    }
-    case 'karambit':
-      // 绕指环转两圈（转的时候把手往前推，避免刀柄怼到镜头上）
-      pos.z -= a * 0.16;
-      pos.x -= a * 0.04;
-      vm.spin.rotation.z = -ease(Math.min(1, t / 0.8)) * Math.PI * 4;
-      rot.y += a * 0.5;
-      rot.z += a * 0.3;
-      break;
-  }
+  pos.x -= a * 0.06;
+  pos.y += a * 0.06;
+  pos.z -= a * 0.03;
+  // 转到展示角度 -> 张开手转刀 -> 握回去
+  vm.mount.quaternion.slerpQuaternions(vm.qPose, vm.qShow, smooth(Math.min(1, t / 0.15)) * (1 - smooth(Math.max(0, (t - 0.82) / 0.18))));
+  const open = smooth(Math.min(1, Math.max(0, (t - 0.1) / 0.08))) * (1 - smooth(Math.min(1, Math.max(0, (t - 0.74) / 0.08))));
+  const k = Math.min(1, Math.max(0, (t - 0.16) / 0.58));
+  spinKnife(vm, SPIN[vm.type].turns * smooth(k), open);
+  rot.z += a * 0.15 * Math.sin(Math.PI * 2 * k);
+}
+
+// 掏刀时的转刀：k 0..1
+export function applyKnifeDraw(vm, k, pos, rot) {
+  const open = smooth(Math.min(1, k / 0.12)) * (1 - smooth(Math.min(1, Math.max(0, (k - 0.8) / 0.2))));
+  spinKnife(vm, vm.spinTurns * smooth(Math.min(1, Math.max(0, (k - 0.06) / 0.78))), open);
+  const lift = Math.sin(Math.PI * k);
+  pos.x -= lift * (vm.spin ? 0.08 : 0.04); // 爪刀绕指环转，半径大，往中间挪一点
+  pos.y += lift * 0.03;
+  rot.z += lift * 0.25;
 }
 
 export function resetInspect(vm) {
   if (vm.kind !== 'knife') return;
   vm.knife.rotation.set(0, 0, 0);
-  if (vm.handles) for (const h of vm.handles) h.rotation.set(0, 0, 0);
   if (vm.spin) vm.spin.rotation.set(0, 0, 0);
+  if (vm.swing) { vm.swing.rotation.set(0, 0, 0); vm.bite.rotation.set(0, 0, 0); }
+  if (vm.qPose) vm.mount.quaternion.copy(vm.qPose);
+  vm.handR.position.set(0, 0, 0);
+  vm.handR.userData.setCurl(1);
 }
 
 // ---------- 关键帧工具 ----------
@@ -688,7 +714,6 @@ export function applyDraw(vm, k, lowering, pos, rot) {
   pos.x += d * 0.05;
   rot.x -= d * 1.0;
   rot.z += d * (lowering ? -0.3 : 0.5);
-  if (vm.kind === 'knife' && !lowering) vm.knife.rotation.x = -d * Math.PI * 2; // 刀抽出来时在手里转一圈
 }
 
 // 换弹：返回 { tilt, hand(枪局部坐标的左手位置), mag(弹匣偏移), magVisible }
