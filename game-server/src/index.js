@@ -5,11 +5,12 @@
 // 设计取舍：给朋友之间玩，移动和命中检测由客户端计算（客户端权威），
 // 服务器只做基本校验（射速、存活、距离），以节省 Cloudflare 免费额度和延迟。
 
+import { WEAPON_STATS, damageAt } from '../../js/weapon-stats.js';
+
 const MAX_PLAYERS = 8;
 const MAX_HP = 100;
-const DMG_BODY = 20;
-const DMG_HEAD = 50;
-const FIRE_COOLDOWN_MS = 85; // 客户端射速 ~8.5 发/秒，留一点余量
+const FIRE_SLACK = 0.75; // 射速校验留 25% 余量（网络抖动）
+const MELEE_SLACK = 1.5; // 近战距离校验余量（米），抵消延迟
 const RESPAWN_MS = 3000;
 const SPAWN_PROTECT_MS = 1500;
 const KILLS_TO_WIN = 20;
@@ -131,8 +132,8 @@ export class Room {
     const player = {
       id, ws, name, color,
       p: [sp[0], 0, sp[1]], r: [sp[2], 0],
-      hp: MAX_HP, k: 0, d: 0, alive: true,
-      lastShot: 0, protectUntil: now + SPAWN_PROTECT_MS,
+      hp: MAX_HP, k: 0, d: 0, alive: true, c: 0, w: 'rifle',
+      shots: {}, protectUntil: now + SPAWN_PROTECT_MS,
     };
     this.players.set(id, player);
 
@@ -158,28 +159,48 @@ export class Room {
         if (Math.abs(p[0]) > 40 || Math.abs(p[2]) > 40 || p[1] < -5 || p[1] > 30) return;
         pl.p = p;
         pl.r = r;
+        pl.c = msg.c ? 1 : 0;
+        if (typeof msg.w === 'string' && WEAPON_STATS[msg.w]) pl.w = msg.w;
         return;
       }
-      case 'f': { // 开火
+      case 'f': { // 开火 / 挥刀
         if (!pl.alive || this.intermission) return;
-        if (now - pl.lastShot < FIRE_COOLDOWN_MS) return;
-        pl.lastShot = now;
+        const w = typeof msg.w === 'string' ? msg.w : '';
+        const stats = WEAPON_STATS[w];
+        if (!stats) return;
+        if (now - (pl.shots[w] || 0) < stats.fireMs * FIRE_SLACK) return;
+        pl.shots[w] = now;
         pl.protectUntil = 0; // 开火即取消出生保护
         const o = vec3(msg.o);
         const e = vec3(msg.e);
-        if (o && e) this.broadcast({ t: 'shot', id: pl.id, o, e }, pl.id);
+        this.broadcast({ t: 'shot', id: pl.id, w, o, e }, pl.id);
 
-        const target = this.players.get(Number(msg.hit));
-        if (!target || target === pl || !target.alive) return;
-        if (now < target.protectUntil) return;
-        if (dist(pl.p, target.p) > 120) return;
-        const head = msg.hs === true;
-        target.hp -= head ? DMG_HEAD : DMG_BODY;
-        if (target.hp > 0) {
-          this.broadcast({ t: 'dmg', id: target.id, hp: target.hp, by: pl.id });
-          return;
+        if (!Array.isArray(msg.hits)) return;
+        const maxHits = stats.pellets || 1;
+        const totals = new Map(); // 目标 -> { dmg, head }
+        for (const h of msg.hits.slice(0, maxHits)) {
+          if (!Array.isArray(h)) continue;
+          const target = this.players.get(Number(h[0]));
+          if (!target || target === pl || !target.alive || now < target.protectUntil) continue;
+          const d = dist(pl.p, target.p);
+          const limit = stats.slot === 'melee' ? stats.range + MELEE_SLACK : stats.range + 5;
+          if (d > limit) continue;
+          const head = h[1] === true;
+          const t = totals.get(target) || { dmg: 0, head: false };
+          t.dmg += damageAt(stats, head, d);
+          t.head = t.head || head;
+          totals.set(target, t);
         }
-        this.kill(pl, target, head);
+        for (const [target, t] of totals) {
+          if (!target.alive) continue;
+          target.hp -= t.dmg;
+          if (target.hp > 0) {
+            this.broadcast({ t: 'dmg', id: target.id, hp: target.hp, by: pl.id });
+          } else {
+            this.kill(pl, target, t.head, w);
+            if (this.intermission) return;
+          }
+        }
         return;
       }
       case 'ping':
@@ -193,12 +214,12 @@ export class Room {
     }
   }
 
-  kill(killer, victim, head) {
+  kill(killer, victim, head, w) {
     victim.hp = 0;
     victim.alive = false;
     victim.d++;
     killer.k++;
-    this.broadcast({ t: 'kill', k: killer.id, v: victim.id, hs: head, kk: killer.k, vd: victim.d });
+    this.broadcast({ t: 'kill', k: killer.id, v: victim.id, hs: head, w, kk: killer.k, vd: victim.d });
 
     if (killer.k >= KILLS_TO_WIN) {
       this.endRound(killer);
@@ -264,7 +285,7 @@ export class Room {
     const ps = [];
     for (const p of this.players.values()) {
       if (!p.alive) continue;
-      ps.push([p.id, round2(p.p[0]), round2(p.p[1]), round2(p.p[2]), round3(p.r[0]), round3(p.r[1])]);
+      ps.push([p.id, round2(p.p[0]), round2(p.p[1]), round2(p.p[2]), round3(p.r[0]), round3(p.r[1]), p.c, p.w]);
     }
     this.broadcast({ t: 'snap', ps });
   }
@@ -279,7 +300,7 @@ export class Room {
 }
 
 function publicPlayer(p) {
-  return { id: p.id, name: p.name, color: p.color, p: p.p, r: p.r, hp: p.hp, k: p.k, d: p.d, alive: p.alive };
+  return { id: p.id, name: p.name, color: p.color, p: p.p, r: p.r, hp: p.hp, k: p.k, d: p.d, alive: p.alive, c: p.c, w: p.w };
 }
 
 function send(ws, msg) {

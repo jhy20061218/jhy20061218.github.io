@@ -3,6 +3,7 @@
 部署在 <https://jiahanyi1218.me> 的网页多人 FPS，可以和朋友一起玩。
 
 - 打开网页 → 填昵称 → 把房间码（或页面上的分享链接，如 `https://jiahanyi1218.me/#ABCD`）发给朋友 → 大家进同一个房间
+- 按 B 打开背包选主武器（步枪/冲锋枪/霰弹枪/狙击枪/机枪）、副武器（手枪/左轮）和刀（正手/反手/蝴蝶/爪刀）
 - 每个房间最多 8 人，死斗模式，先拿到 20 杀的人获胜，8 秒后自动开下一局
 - 需要电脑（键盘 + 鼠标）和支持 WebGL 的浏览器（Chrome / Edge / Firefox）
 
@@ -13,6 +14,8 @@
 | `index.html`, `css/game.css` | 菜单和 HUD |
 | `js/game.js` | 渲染（three.js）、移动和碰撞、射击、联网 |
 | `js/map.js` | 地图（轴对齐方块）、出生点、射线检测 |
+| `js/weapon-stats.js` | 武器数值（伤害、射速、弹匣……），**服务器也 import 这个文件**，改完要重新部署服务器 |
+| `js/viewmodels.js` | 第一人称枪/刀模型、检视和挥刀动画 |
 | `js/audio.js` | WebAudio 合成音效 |
 | `js/vendor/three.module.min.js` | three.js r160 |
 | `game-server/` | 联机服务器：Cloudflare Worker + Durable Objects，每个房间码一个实例 |

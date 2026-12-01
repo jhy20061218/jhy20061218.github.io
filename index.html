@@ -11,7 +11,7 @@
   <meta property="og:description" content="和朋友一起玩的网页 FPS：输入同一个房间码就能对战。" />
   <meta name="theme-color" content="#0b0d12" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="css/game.css?v=5" />
+  <link rel="stylesheet" href="css/game.css?v=6" />
 </head>
 <body>
   <div id="view"></div>
@@ -39,6 +39,7 @@
       </label>
       <p class="sound-test"><button id="test-step" type="button" class="ghost small">试听脚步声</button> 听不到的话检查一下音量和标签页是否静音</p>
 
+      <button id="open-buy" type="button" class="ghost wide">选择武器和刀（游戏里按 B）</button>
       <button id="play" type="button" class="primary">进入房间</button>
       <p id="status" class="status" role="status"></p>
       <p id="share" class="share" hidden>把这个链接发给朋友：<a id="share-link" href="#"></a> <button id="copy" type="button" class="ghost small">复制</button></p>
@@ -46,11 +47,13 @@
       <details class="help">
         <summary>操作说明</summary>
         <ul>
-          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动，<kbd>Shift</kbd> 静步（走得慢，但没有脚步声），<kbd>空格</kbd> 跳</li>
-          <li><kbd>鼠标左键</kbd> 开火（按住连发），<kbd>鼠标右键</kbd> 按住开镜，<kbd>R</kbd> 换弹</li>
-          <li>移动中开枪会散，停稳再打；松开按键会滑一下才停，按反方向键能急停；空中可以用方向键转向</li>
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动，<kbd>Shift</kbd> 静步，<kbd>Ctrl</kbd>/<kbd>C</kbd> 蹲，<kbd>空格</kbd> 跳</li>
+          <li><kbd>鼠标左键</kbd> 开火，<kbd>鼠标右键</kbd> 按住开镜（拿刀时是重击），<kbd>R</kbd> 换弹</li>
+          <li><kbd>滚轮</kbd> 或 <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换主武器 / 副武器 / 刀，<kbd>Y</kbd> 检视</li>
+          <li><kbd>B</kbd> 背包选武器，<kbd>Caps Lock</kbd> 按住自动瞄准</li>
           <li><kbd>Tab</kbd> 看比分，<kbd>T</kbd> 聊天，<kbd>Esc</kbd> 暂停</li>
-          <li>爆头 50 伤害，打身体 20；复活后 1.5 秒无敌（开枪会取消）</li>
+          <li>移动中开枪会散，停稳或蹲下再打；松开按键会滑一下才停，按反方向键能急停</li>
+          <li>进入房间会自动全屏，防止误按 Ctrl+W 关掉网页</li>
         </ul>
       </details>
       <p id="mobile-note" class="status warn" hidden>这个游戏需要电脑的键盘和鼠标。</p>
@@ -67,9 +70,26 @@
     </div>
   </section>
 
+  <!-- 背包（B） -->
+  <section id="buy" class="overlay" hidden>
+    <div class="panel buy-panel">
+      <h2>背包</h2>
+      <p class="sub" id="buy-note"></p>
+      <h3>主武器 <kbd>1</kbd></h3>
+      <div class="cards" id="buy-primary"></div>
+      <h3>副武器 <kbd>2</kbd></h3>
+      <div class="cards" id="buy-secondary"></div>
+      <h3>近战 <kbd>3</kbd></h3>
+      <div class="cards" id="buy-knife"></div>
+      <button id="buy-close" type="button" class="primary">好了（B）</button>
+    </div>
+  </section>
+
   <!-- HUD -->
   <div id="hud" hidden>
     <div id="vignette"></div>
+    <div id="scope" hidden></div>
+    <div id="aim-ind" hidden>自瞄</div>
     <div id="crosshair"><i></i><i></i><i></i><i></i></div>
     <div id="hitmarker"></div>
     <div id="killfeed"></div>
@@ -79,7 +99,7 @@
     <div id="lead"></div>
     <div id="center"></div>
     <div id="bottom-left"><span class="label">HP</span><span id="hp">100</span></div>
-    <div id="bottom-right"><span id="ammo">30</span><span class="label">/ 30</span><div id="reload-bar"><i></i></div></div>
+    <div id="bottom-right"><div id="weapon-name"></div><span id="ammo">30</span><span class="label" id="mag">/ 30</span><div id="reload-bar"><i></i></div></div>
     <div id="scoreboard" hidden>
       <table>
         <thead><tr><th>玩家</th><th>击杀</th><th>死亡</th></tr></thead>
@@ -88,6 +108,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/game.js?v=5"></script>
+  <script type="module" src="js/game.js?v=6"></script>
 </body>
 </html>

@@ -92,3 +92,29 @@ kbd { display: inline-block; padding: 0 5px; margin: 0 1px; border: 1px solid va
 #scoreboard th { font-size: 12px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
 #scoreboard tr.me td { color: var(--accent); }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+
+/* 背包 */
+button.wide { width: 100%; margin-top: 4px; }
+#buy { z-index: 30; }
+.buy-panel { width: min(760px, 100%); }
+.buy-panel h3 { margin: 16px 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.card { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; }
+.card b { font-size: 16px; }
+.card small { color: var(--muted); font-size: 12px; }
+.card.on { border-color: var(--accent); background: rgba(255, 210, 63, 0.12); }
+.buy-panel .primary { margin-top: 18px; }
+
+/* 武器名 */
+#weapon-name { font-size: 14px; font-weight: 600; color: var(--muted); }
+
+/* 狙击镜 */
+#scope { position: absolute; inset: 0;
+  background:
+    linear-gradient(#000, #000) center / 100% 1px no-repeat,
+    linear-gradient(#000, #000) center / 1px 100% no-repeat,
+    radial-gradient(circle at center, transparent 0, transparent 34vmin, #000 34.3vmin); }
+
+/* 自瞄提示 */
+#aim-ind { position: absolute; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.45); color: var(--muted); }
+#aim-ind.on { color: #ff6b6b; }

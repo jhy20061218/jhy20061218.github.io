@@ -12,7 +12,7 @@ function ensure() {
     master = ctx.createGain();
     master.gain.value = 0.55;
     master.connect(ctx.destination);
-    const len = Math.floor(ctx.sampleRate * 0.4);
+    const len = Math.floor(ctx.sampleRate * 0.7);
     noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -39,32 +39,90 @@ function env(gainNode, t, peak, decay) {
   gainNode.gain.exponentialRampToValueAtTime(0.0001, t + decay);
 }
 
-export function shot(vol = 1, pan = 0) {
+// 每把枪的音色：lp 起始亮度、thump 低频冲击、decay 尾音长度、gain 响度
+const TONES = {
+  rifle: { lp: 5200, thump: 150, decay: 0.16, gain: 0.9 },
+  smg: { lp: 6500, thump: 190, decay: 0.11, gain: 0.72 },
+  shotgun: { lp: 3600, thump: 90, decay: 0.34, gain: 1.15 },
+  sniper: { lp: 7200, thump: 75, decay: 0.5, gain: 1.25 },
+  lmg: { lp: 4600, thump: 125, decay: 0.19, gain: 0.95 },
+  pistol: { lp: 6200, thump: 210, decay: 0.12, gain: 0.72 },
+  revolver: { lp: 5000, thump: 105, decay: 0.3, gain: 1.05 },
+};
+
+export function shot(vol = 1, pan = 0, w = 'rifle') {
   if (!ensure() || vol <= 0.01) return;
+  const tone = TONES[w] || TONES.rifle;
   const t = ctx.currentTime;
   const dest = out(pan);
+  vol *= tone.gain;
 
   const src = ctx.createBufferSource();
   src.buffer = noise;
   const f = ctx.createBiquadFilter();
   f.type = 'lowpass';
-  f.frequency.setValueAtTime(5200 * Math.max(0.35, vol), t);
-  f.frequency.exponentialRampToValueAtTime(600, t + 0.14);
+  f.frequency.setValueAtTime(tone.lp * Math.max(0.35, Math.min(1, vol)), t);
+  f.frequency.exponentialRampToValueAtTime(500, t + tone.decay * 0.9);
   const g = ctx.createGain();
-  env(g, t, 0.9 * vol, 0.16);
+  env(g, t, 0.9 * vol, tone.decay);
   src.connect(f).connect(g).connect(dest);
   src.start(t);
-  src.stop(t + 0.2);
+  src.stop(t + tone.decay + 0.05);
 
   const o = ctx.createOscillator();
   o.type = 'sine';
-  o.frequency.setValueAtTime(150, t);
-  o.frequency.exponentialRampToValueAtTime(45, t + 0.09);
+  o.frequency.setValueAtTime(tone.thump, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.09);
   const g2 = ctx.createGain();
   env(g2, t, 0.8 * vol, 0.1);
   o.connect(g2).connect(dest);
   o.start(t);
   o.stop(t + 0.12);
+}
+
+// 挥刀的“嗖”
+export function swing(vol = 0.5, pan = 0, heavy = false) {
+  if (!ensure() || vol <= 0.01) return;
+  const t = ctx.currentTime;
+  const dur = heavy ? 0.24 : 0.17;
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = 2;
+  f.frequency.setValueAtTime(700, t);
+  f.frequency.exponentialRampToValueAtTime(heavy ? 1800 : 3200, t + dur * 0.6);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol * 1.6, t + dur * 0.45);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(out(pan));
+  src.start(t, Math.random() * 0.3);
+  src.stop(t + dur + 0.02);
+}
+
+// 刀砍中人的闷响
+export function stab() {
+  if (!ensure()) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 900;
+  const g = ctx.createGain();
+  env(g, t, 1.0, 0.12);
+  src.connect(f).connect(g).connect(master);
+  src.start(t);
+  src.stop(t + 0.15);
+  beep(180, 0, 0.06, 0.12, 'triangle');
+}
+
+// 切枪 / 检视的金属咔哒声
+export function click(vol = 0.25) {
+  if (!ensure()) return;
+  beep(1800 + Math.random() * 400, 0, 0.025, vol * 0.4);
+  beep(900, 0.05, 0.03, vol * 0.3);
 }
 
 // 脚步声：预先合成几种“鞋跟 + 鞋尖”两段式的踩地声（类似硬底鞋踩水泥地），

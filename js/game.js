@@ -1,6 +1,8 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=5';
-import * as sfx from './audio.js?v=5';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=6';
+import * as sfx from './audio.js?v=6';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=6';
+import { buildGun, buildKnife, applyInspect, resetInspect, applyMelee, INSPECT_MS } from './viewmodels.js?v=6';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -9,6 +11,13 @@ const SERVER = LOCAL ? `ws://${location.hostname}:8787` : 'wss://fps.jhy20061218
 const EYE = 1.6;
 const HALF_W = 0.35;
 const HEIGHT = 1.8;
+const CROUCH_H = 1.25; // 蹲下后的碰撞高度
+const CROUCH_EYE = 1.05;
+const CROUCH_SPEED = 0.45; // 蹲着走的速度倍率（不会有脚步声）
+const SLOTS = ['primary', 'secondary', 'melee'];
+const DRAW_MS = 380; // 切枪后多久能开火
+const BUY_WINDOW_MS = 10000; // 复活后多少毫秒内换武器立即生效
+const AIM_MAX_ANGLE = Math.PI * 0.55; // 自瞄最多锁定离准心多远的人（约 100°）
 const WALK = 6.0;
 const QUIET = 3.0; // 按住 Shift 静步：慢、没有脚步声
 const STEP_SPEED = 4.0; // 水平速度超过这个才会发出脚步声
@@ -22,14 +31,10 @@ const STOP_SPEED = 2.0; // 低于这个速度时按固定减速度刹停，避�
 const AIR_ACCEL = 4; // 空中加速度（A/D + 甩鼠标可以空中转向）
 const AIR_WISH_CAP = 1.2;
 const AIR_TURN = 2.6; // 空中按住方向键时，速度方向向按键方向转动的角速度（弧度/秒）
-const ADS_FOV = 38;
 const HIP_FOV = 78;
 const ADS_SPEED = 0.8; // 开镜时移动速度倍率
 const GRAVITY = 22;
 const JUMP_V = 7.6;
-const MAG = 30;
-const FIRE_MS = 115;
-const RELOAD_MS = 1500;
 const SEND_MS = 1000 / 15;
 const INTERP_MS = 100;
 const MAX_RANGE = 200;
@@ -161,47 +166,33 @@ const gunSun = new THREE.DirectionalLight(0xffffff, 1.2);
 gunSun.position.set(1, 2, 1);
 gunScene.add(gunSun);
 
-const gun = new THREE.Group();
-{
-  const dark = new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.5, metalness: 0.4 });
-  const accent = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.6 });
-  const part = (w, h, d, x, y, z, m = dark) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    mesh.position.set(x, y, z);
-    gun.add(mesh);
+// 所有武器的模型都先建好，切枪时只切换显示
+const viewmodels = {};
+for (const id of [...PRIMARIES, ...SECONDARIES]) {
+  const vm = buildGun(id);
+  vm.group.visible = false;
+  gunScene.add(vm.group);
+  viewmodels[id] = vm;
+}
+const knifeModels = {};
+for (const type of Object.keys(KNIVES)) {
+  const vm = buildKnife(type);
+  vm.group.visible = false;
+  gunScene.add(vm.group);
+  knifeModels[type] = vm;
+}
+
+// 背包：选中的配置（loadout）和本条命实际在用的（me.equip）
+function loadLoadout() {
+  let l = {};
+  try { l = JSON.parse(store.get('fps.loadout') || '{}') || {}; } catch { l = {}; }
+  return {
+    primary: PRIMARIES.includes(l.primary) ? l.primary : 'rifle',
+    secondary: SECONDARIES.includes(l.secondary) ? l.secondary : 'pistol',
+    knife: KNIVES[l.knife] ? l.knife : 'forward',
   };
-  part(0.07, 0.09, 0.42, 0, 0, 0);
-  part(0.035, 0.035, 0.22, 0, 0.015, -0.3);
-  part(0.06, 0.12, 0.05, 0, -0.09, 0.08);
-  part(0.05, 0.1, 0.06, 0, -0.08, -0.08, accent);
-  part(0.02, 0.03, 0.05, 0, 0.06, -0.12);
 }
-const GUN_REST = new THREE.Vector3(0.2, -0.2, -0.45);
-gun.position.copy(GUN_REST);
-gunScene.add(gun);
-
-const flash = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.16, 0.16),
-  new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
-);
-flash.position.set(0, 0.015, -0.45);
-flash.visible = false;
-gun.add(flash);
-
-// 红点瞄具：开镜时红点正好落在屏幕中心
-const GUN_ADS = new THREE.Vector3(0, -0.083, -0.3);
-{
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.4, metalness: 0.5 });
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.004, 8, 24), frameMat);
-  ring.position.set(0, 0.083, -0.06);
-  gun.add(ring);
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 0.04), frameMat);
-  base.position.set(0, 0.055, -0.06);
-  gun.add(base);
-  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 12), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
-  dot.position.set(0, 0.083, -0.062);
-  gun.add(dot);
-}
+const loadout = loadLoadout();
 
 // ---------- 其他玩家 ----------
 const remotes = new Map(); // id -> Remote
@@ -243,20 +234,29 @@ class Remote {
       parent.add(m);
       return m;
     };
-    add(new THREE.BoxGeometry(0.22, 0.75, 0.24), black, -0.14, 0.375, 0);
-    add(new THREE.BoxGeometry(0.22, 0.75, 0.24), black, 0.14, 0.375, 0);
-    add(new THREE.BoxGeometry(0.62, 0.68, 0.36), this.bodyMat, 0, 1.08, 0);
+    // body 组在蹲下时整体压扁
+    this.body = new THREE.Group();
+    this.group.add(this.body);
+    add(new THREE.BoxGeometry(0.22, 0.75, 0.24), black, -0.14, 0.375, 0, this.body);
+    add(new THREE.BoxGeometry(0.22, 0.75, 0.24), black, 0.14, 0.375, 0, this.body);
+    add(new THREE.BoxGeometry(0.62, 0.68, 0.36), this.bodyMat, 0, 1.08, 0, this.body);
     this.head = new THREE.Group();
     this.head.position.y = 1.62;
-    this.group.add(this.head);
+    this.body.add(this.head);
     add(new THREE.BoxGeometry(0.42, 0.42, 0.42), skin, 0, 0, 0, this.head);
     add(new THREE.BoxGeometry(0.44, 0.1, 0.06), black, 0, 0.04, -0.2, this.head);
     this.arm = new THREE.Group();
     this.arm.position.set(0.22, 1.3, -0.1);
-    this.group.add(this.arm);
-    add(new THREE.BoxGeometry(0.08, 0.1, 0.6), black, 0, 0, -0.3, this.arm);
+    this.body.add(this.arm);
+    this.gunMesh = add(new THREE.BoxGeometry(0.08, 0.1, 0.6), black, 0, 0, -0.3, this.arm);
+    this.knifeMesh = add(new THREE.BoxGeometry(0.02, 0.05, 0.28), new THREE.MeshStandardMaterial({ color: 0xc9d0d8, metalness: 0.9, roughness: 0.25 }), 0, 0, -0.16, this.arm);
+    this.knifeMesh.visible = false;
 
-    this.group.add(nameTag(p.name, p.color));
+    this.tag = nameTag(p.name, p.color);
+    this.group.add(this.tag);
+    this.crouch = p.c ? 1 : 0;
+    this.crouchK = this.crouch;
+    this.setWeapon(p.w || 'rifle');
     scene.add(this.group);
 
     this.buf = [];
@@ -270,8 +270,24 @@ class Remote {
     this.group.position.copy(this.pos);
   }
 
-  push(t, x, y, z, yaw, pitch) {
+  setWeapon(w) {
+    if (w === this.weapon) return;
+    this.weapon = w;
+    const knife = w === 'knife' || w === 'knife2';
+    this.knifeMesh.visible = knife;
+    this.gunMesh.visible = !knife;
+    const len = { sniper: 1.35, lmg: 1.15, shotgun: 1.05, rifle: 1, smg: 0.7, pistol: 0.42, revolver: 0.5 }[w] || 1;
+    this.gunMesh.scale.z = len;
+    this.gunMesh.position.z = -0.3 * len;
+  }
+
+  // 当前高度（蹲下变矮），命中盒和瞄准点都用它
+  get height() { return 1.86 - 0.56 * this.crouchK; }
+
+  push(t, x, y, z, yaw, pitch, c, w) {
     this.buf.push({ t, x, y, z, yaw, pitch });
+    this.crouch = c ? 1 : 0;
+    if (w) this.setWeapon(w);
     if (this.buf.length > 30) this.buf.shift();
   }
 
@@ -307,6 +323,9 @@ class Remote {
       }
     }
     this.footsteps(dt);
+    this.crouchK += (this.crouch - this.crouchK) * Math.min(1, dt * 12);
+    this.body.scale.y = this.height / 1.86;
+    this.tag.position.y = this.height + 0.39;
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
     this.head.rotation.x = this.pitch;
@@ -337,8 +356,9 @@ class Remote {
   // 命中盒：返回 { t, head } 或 null
   ray(o, d, maxDist) {
     const p = this.pos;
-    const th = rayBox(o, d, [p.x - 0.25, p.y + 1.4, p.z - 0.25], [p.x + 0.25, p.y + 1.86, p.z + 0.25], maxDist);
-    const tb = rayBox(o, d, [p.x - 0.35, p.y, p.z - 0.35], [p.x + 0.35, p.y + 1.4, p.z + 0.35], maxDist);
+    const h = this.height;
+    const th = rayBox(o, d, [p.x - 0.25, p.y + h - 0.46, p.z - 0.25], [p.x + 0.25, p.y + h, p.z + 0.25], maxDist);
+    const tb = rayBox(o, d, [p.x - 0.35, p.y, p.z - 0.35], [p.x + 0.35, p.y + h - 0.46, p.z + 0.35], maxDist);
     if (th === null && tb === null) return null;
     if (tb === null || (th !== null && th <= tb)) return { t: th, head: true };
     return { t: tb, head: false };
@@ -403,9 +423,23 @@ const me = {
   onGround: false,
   alive: false,
   hp: 100,
-  ammo: MAG,
+  ammo: {}, // 每把枪各自的子弹
+  equip: { ...loadout },
+  slot: 'primary',
+  drawUntil: 0,
+  nextFire: 0,
+  clickAt: 0, // 半自动武器：最近一次按下左键的时间
   reloadUntil: 0,
+  reloadWeapon: '',
   lastFire: 0,
+  inspectStart: 0,
+  meleeStart: 0,
+  meleeHeavy: false,
+  adsBlockUntil: 0, // 狙击枪开枪后拉栓期间自动退镜
+  spawnAt: 0,
+  crouch: false,
+  eye: EYE,
+  height: HEIGHT,
   bloom: 0,
   kick: 0,
   recoil: 0, // 尚未回落的后坐力抬枪量
@@ -429,7 +463,7 @@ function collides() {
   const x0 = me.pos.x - HALF_W;
   const x1 = me.pos.x + HALF_W;
   const y0 = me.pos.y;
-  const y1 = me.pos.y + HEIGHT;
+  const y1 = me.pos.y + me.height;
   const z0 = me.pos.z - HALF_W;
   const z1 = me.pos.z + HALF_W;
   const hits = [];
@@ -445,7 +479,7 @@ function moveAxis(axis, delta) {
   me.pos[axis] += delta;
   for (const b of collides()) {
     if (i === 1) {
-      if (delta > 0) me.pos.y = b.min[1] - HEIGHT - 1e-4;
+      if (delta > 0) me.pos.y = b.min[1] - me.height - 1e-4;
       else { me.pos.y = b.max[1]; me.onGround = true; }
     } else if (delta > 0) {
       me.pos[axis] = b.min[i] - HALF_W - 1e-4;
@@ -474,8 +508,22 @@ function physics(dt) {
   const wx = fx * cos + fz * sin;
   const wz = -fx * sin + fz * cos;
   const moving = fx !== 0 || fz !== 0;
+
+  // 蹲：Ctrl 或 C 按住。头顶有东西时站不起来
+  const wantCrouch = canMove && (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC'));
+  if (wantCrouch && !me.crouch) {
+    me.crouch = true;
+    me.height = CROUCH_H;
+  } else if (!wantCrouch && me.crouch) {
+    me.height = HEIGHT;
+    if (collides().length) me.height = CROUCH_H;
+    else me.crouch = false;
+  }
+
   let speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? QUIET : WALK;
-  if (me.ads > 0.5) speed *= ADS_SPEED;
+  if (me.crouch && me.onGround) speed = WALK * CROUCH_SPEED;
+  if (me.ads > 0.5 && me.slot !== 'melee') speed *= ADS_SPEED;
+  speed *= curStats().speed || 1;
 
   if (me.onGround) {
     // 摩擦：速度越快减得越多；低速时按 STOP_SPEED 刹停
@@ -560,11 +608,58 @@ function accelerate(wx, wz, wishSpeed, accel, dt) {
 
 // 当前弹道散布（弧度）：移动越快越不准，空中最不准，开镜更准
 function currentSpread() {
+  const st = curStats();
+  if (st.slot === 'melee') return 0;
   const horiz = Math.hypot(me.vel.x, me.vel.z);
   const moveK = Math.max(0, Math.min(1, (horiz - 1.0) / (WALK - 1.0)));
-  let s = 0.002 + me.bloom + moveK * 0.075 + (me.onGround ? 0 : 0.12);
-  s = s * (1 - me.ads * 0.55) + (1 - me.ads) * 0.004;
+  const adsK = 1 + ((st.adsSpread ?? 1) - 1) * me.ads;
+  let s = (st.base + me.bloom) * adsK + moveK * st.move + (me.onGround ? 0 : 0.12);
+  if (me.crouch && me.onGround) s *= 0.75;
   return s;
+}
+
+// ---------- 武器 ----------
+function curWeaponId() {
+  if (me.slot === 'melee') return 'knife';
+  return me.equip[me.slot];
+}
+function curStats() { return WEAPON_STATS[curWeaponId()]; }
+function curVM() {
+  return me.slot === 'melee' ? knifeModels[loadout.knife] : viewmodels[curWeaponId()];
+}
+
+function switchSlot(slot, now = performance.now()) {
+  if (slot === me.slot || !me.alive) return;
+  me.slot = slot;
+  me.drawUntil = now + DRAW_MS;
+  me.nextFire = 0; // 切枪动作本身（DRAW_MS）就是冷却
+  me.reloadUntil = 0;
+  me.inspectStart = 0;
+  me.meleeStart = 0;
+  me.bloom = 0;
+  for (const vm of [...Object.values(viewmodels), ...Object.values(knifeModels)]) resetInspect(vm);
+  sfx.click();
+  updateAmmo();
+}
+
+function cycleSlot(dir) {
+  const i = SLOTS.indexOf(me.slot);
+  switchSlot(SLOTS[(i + dir + SLOTS.length) % SLOTS.length]);
+}
+
+function refillAmmo() {
+  for (const id of [...PRIMARIES, ...SECONDARIES]) me.ammo[id] = WEAPON_STATS[id].mag;
+}
+
+function startInspect(now) {
+  if (!me.alive || me.reloadUntil > now || me.ads > 0.2 || now < me.drawUntil) return;
+  me.inspectStart = now;
+  sfx.click(0.2);
+}
+
+function inspectDuration() {
+  const vm = curVM();
+  return INSPECT_MS[vm.kind === 'gun' ? 'gun' : vm.type];
 }
 
 // 声源相对自己的音量（按距离衰减）和左右声道
@@ -581,72 +676,130 @@ const tmpS = new THREE.Vector3();
 // ---------- 射击 ----------
 const tmpV = new THREE.Vector3();
 
+function canAct(now) {
+  return me.alive && locked && !chatOpen && !intermission && now >= me.drawUntil;
+}
+
 function tryFire(now) {
-  if (!me.alive || !locked || chatOpen || intermission) return;
-  if (now < me.reloadUntil) return;
-  if (now - me.lastFire < FIRE_MS) return;
-  if (me.ammo <= 0) {
-    me.lastFire = now;
+  if (!canAct(now)) return false;
+  const id = curWeaponId();
+  const st = WEAPON_STATS[id];
+  if (now < me.reloadUntil || now < me.nextFire) return false;
+  if (me.ammo[id] <= 0) {
+    me.nextFire = now + 250;
     sfx.empty();
     startReload(now);
-    return;
+    return false;
   }
+  me.nextFire = now + st.fireMs;
   me.lastFire = now;
-  me.ammo--;
+  me.ammo[id]--;
+  me.inspectStart = 0;
 
   const spread = currentSpread();
-  me.bloom = Math.min(0.035, me.bloom + 0.0045);
-
-  // 在散布圆内随机取一点（偏向中心），每一枪都不一样
-  const ang = Math.random() * Math.PI * 2;
-  const rad = spread * Math.random();
-  const dir = new THREE.Vector3(Math.cos(ang) * rad, Math.sin(ang) * rad, -1)
-    .normalize().applyQuaternion(camera.quaternion);
+  me.bloom = Math.min(0.035, me.bloom + st.recoil * 0.4);
   const o = camera.position.clone();
   const oa = [o.x, o.y, o.z];
-  const da = [dir.x, dir.y, dir.z];
+  const muzzle = camera.localToWorld(tmpV.set(0.2 * (1 - me.ads), -0.17 + 0.11 * me.ads, -0.9)).clone();
 
-  let best = rayMap(oa, da, MAX_RANGE);
-  let hitId = null;
-  let head = false;
-  for (const r of remotes.values()) {
-    if (!r.alive) continue;
-    const h = r.ray(oa, da, best);
-    if (h && h.t < best) {
-      best = h.t;
-      hitId = r.id;
-      head = h.head;
+  const hits = [];
+  let firstEnd = null;
+  let anyHead = false;
+  for (let i = 0; i < (st.pellets || 1); i++) {
+    // 在散布圆内随机取一点（偏向中心），每一发都不一样
+    const ang = Math.random() * Math.PI * 2;
+    const rad = spread * (st.pellets ? Math.sqrt(Math.random()) : Math.random());
+    const dir = new THREE.Vector3(Math.cos(ang) * rad, Math.sin(ang) * rad, -1)
+      .normalize().applyQuaternion(camera.quaternion);
+    const da = [dir.x, dir.y, dir.z];
+    let best = rayMap(oa, da, st.range);
+    let hitId = null;
+    let head = false;
+    for (const r of remotes.values()) {
+      if (!r.alive) continue;
+      const h = r.ray(oa, da, best);
+      if (h && h.t < best) {
+        best = h.t;
+        hitId = r.id;
+        head = h.head;
+      }
+    }
+    const end = o.clone().addScaledVector(dir, best);
+    if (!firstEnd) firstEnd = end;
+    if (i < 6) tracer(muzzle, end);
+    if (hitId) {
+      hits.push([hitId, head]);
+      anyHead = anyHead || head;
+      spark(end, 0xff3b3b);
+      remotes.get(hitId).flashUntil = now + 90;
+    } else if (best < st.range) {
+      spark(end);
     }
   }
-  const end = o.clone().addScaledVector(dir, best);
-  send({ t: 'f', o: oa.map(r3), e: [end.x, end.y, end.z].map(r3), hit: hitId, hs: head });
+  send({ t: 'f', w: id, o: oa.map(r3), e: [firstEnd.x, firstEnd.y, firstEnd.z].map(r3), hits });
 
-  // 视觉 / 听觉反馈
-  const muzzle = camera.localToWorld(tmpV.set(0.2 * (1 - me.ads), -0.17 + 0.11 * me.ads, -0.9)).clone();
-  tracer(muzzle, end);
-  if (hitId) {
-    spark(end, 0xff3b3b);
-    remotes.get(hitId).flashUntil = now + 90;
-    showHitmarker(head);
-    sfx.hit(head);
-  } else if (best < MAX_RANGE) {
-    spark(end);
+  if (hits.length) {
+    showHitmarker(anyHead);
+    sfx.hit(anyHead);
   }
-  flash.visible = true;
-  flash.rotation.z = Math.random() * Math.PI;
+  const vm = curVM();
+  vm.flash.visible = true;
+  vm.flash.rotation.z = Math.random() * Math.PI;
   me.kick = 1;
-  const kickUp = 0.009 + Math.random() * 0.005;
+  const kickUp = st.recoil * (0.8 + Math.random() * 0.4);
   me.pitch = Math.min(1.55, me.pitch + kickUp);
   me.recoil += kickUp;
-  me.yaw += (Math.random() - 0.5) * 0.008;
-  sfx.shot(0.8);
+  me.yaw += (Math.random() - 0.5) * st.recoil * 0.8;
+  if (st.scope) me.adsBlockUntil = now + st.fireMs * 0.85; // 狙击：开枪后拉栓退镜
+  sfx.shot(0.8, 0, id);
   updateAmmo();
-  if (me.ammo === 0) startReload(now + 150);
+  if (me.ammo[id] === 0) startReload(now + 150);
+  return true;
+}
+
+// 刀：左键轻击（可按住连砍），右键重击。命中判定是从眼睛往前打几条短射线
+function meleeAttack(heavy, now) {
+  if (!canAct(now) || now < me.nextFire) return;
+  const w = heavy ? 'knife2' : 'knife';
+  const st = WEAPON_STATS[w];
+  me.nextFire = now + st.fireMs;
+  me.meleeStart = now;
+  me.meleeHeavy = heavy;
+  me.inspectStart = 0;
+
+  const o = camera.position;
+  const oa = [o.x, o.y, o.z];
+  let bestT = st.range;
+  let hitId = null;
+  for (const [ox, oy] of [[0, 0], [-0.12, 0], [0.12, 0], [0, -0.1], [0, 0.1], [-0.22, 0], [0.22, 0]]) {
+    const dir = new THREE.Vector3(ox, oy, -1).normalize().applyQuaternion(camera.quaternion);
+    const da = [dir.x, dir.y, dir.z];
+    const wall = rayMap(oa, da, st.range);
+    for (const r of remotes.values()) {
+      if (!r.alive) continue;
+      const h = r.ray(oa, da, Math.min(wall, bestT));
+      if (h && h.t < bestT) {
+        bestT = h.t;
+        hitId = r.id;
+      }
+    }
+  }
+  send({ t: 'f', w, hits: hitId ? [[hitId, false]] : [] });
+  sfx.swing(0.5, 0, heavy);
+  if (hitId) {
+    remotes.get(hitId).flashUntil = now + 120;
+    showHitmarker(false);
+    sfx.stab();
+  }
 }
 
 function startReload(now) {
-  if (me.ammo === MAG || now < me.reloadUntil || !me.alive) return;
-  me.reloadUntil = now + RELOAD_MS;
+  const id = curWeaponId();
+  const st = WEAPON_STATS[id];
+  if (st.slot === 'melee' || me.ammo[id] === st.mag || now < me.reloadUntil || !me.alive) return;
+  me.reloadUntil = now + st.reload;
+  me.reloadWeapon = id;
+  me.inspectStart = 0;
   sfx.reload();
 }
 
@@ -668,8 +821,13 @@ function updateHp() {
 }
 
 function updateAmmo() {
-  $('ammo').textContent = me.ammo;
-  $('ammo').classList.toggle('empty', me.ammo === 0);
+  const id = curWeaponId();
+  const st = WEAPON_STATS[id];
+  const melee = st.slot === 'melee';
+  $('weapon-name').textContent = melee ? KNIVES[loadout.knife] : st.name;
+  $('ammo').textContent = melee ? '—' : me.ammo[id];
+  $('mag').textContent = melee ? '' : `/ ${st.mag}`;
+  $('ammo').classList.toggle('empty', !melee && me.ammo[id] === 0);
 }
 
 let centerTimer = 0;
@@ -820,18 +978,26 @@ function onMessage(m) {
       break;
     }
     case 'snap':
-      for (const [id, x, y, z, yaw, pitch] of m.ps) {
+      for (const [id, x, y, z, yaw, pitch, c, w] of m.ps) {
         const r = remotes.get(id);
-        if (r) r.push(now, x, y, z, yaw, pitch);
+        if (r) r.push(now, x, y, z, yaw, pitch, c, w);
       }
       break;
     case 'shot': {
       const r = remotes.get(m.id);
-      const from = r ? r.pos.clone().add(new THREE.Vector3(0, 1.3, 0)) : new THREE.Vector3(...m.o);
+      if (m.w === 'knife' || m.w === 'knife2') {
+        if (r) {
+          const s = spatial(r.pos, 14);
+          sfx.swing(s.vol * 0.5, s.pan, m.w === 'knife2');
+        }
+        break;
+      }
+      if (!m.o || !m.e) break;
+      const from = r ? r.pos.clone().add(new THREE.Vector3(0, r.height - 0.56, 0)) : new THREE.Vector3(...m.o);
       const to = new THREE.Vector3(...m.e);
       tracer(from, to);
-      const s = spatial(from, 70);
-      sfx.shot(Math.max(0.06, s.vol) * 0.7, s.pan);
+      const s = spatial(from, m.w === 'sniper' ? 110 : 70);
+      sfx.shot(Math.max(0.06, s.vol) * 0.7, s.pan, m.w);
       break;
     }
     case 'dmg':
@@ -850,7 +1016,8 @@ function onMessage(m) {
       const v = info.get(m.v);
       if (k) k.k = m.kk;
       if (v) v.d = m.vd;
-      feed(m.k, m.hs ? ' 爆头击杀 ' : ' 击杀 ', m.v);
+      const wName = m.w === 'knife' || m.w === 'knife2' ? '刀' : WEAPON_STATS[m.w] ? WEAPON_STATS[m.w].name : '';
+      feed(m.k, ` [${wName}]${m.hs ? ' 爆头 ' : ' '}`, m.v);
       if (m.v === me.id) {
         me.alive = false;
         me.hp = 0;
@@ -919,9 +1086,20 @@ function spawnSelf(p, yaw) {
   me.yaw = yaw;
   me.pitch = 0;
   me.hp = 100;
-  me.ammo = MAG;
+  me.equip = { ...loadout };
+  refillAmmo();
+  me.slot = 'primary';
+  me.drawUntil = performance.now() + DRAW_MS;
+  me.nextFire = 0;
   me.reloadUntil = 0;
+  me.inspectStart = 0;
+  me.meleeStart = 0;
+  me.crouch = false;
+  me.height = HEIGHT;
+  me.eye = EYE;
+  me.spawnAt = performance.now();
   me.alive = true;
+  for (const vm of Object.values(knifeModels)) resetInspect(vm);
   updateHp();
   updateAmmo();
   $('vignette').style.opacity = '0';
@@ -987,7 +1165,15 @@ function leaveGame() {
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
+function enterFullscreen() {
+  if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+    .then(() => navigator.keyboard && navigator.keyboard.lock && navigator.keyboard.lock(GAME_KEYS))
+    .catch(() => {});
+}
+
 function lock() {
+  if (!LOCAL || !noWebGL) enterFullscreen();
   const el = renderer.domElement;
   try {
     const r = el.requestPointerLock({ unadjustedMovement: true });
@@ -1007,7 +1193,7 @@ if (noWebGL) {
   setStatus('你的浏览器没有开启 WebGL（3D 显示），玩不了。试试换 Chrome / Edge，或在设置里打开“硬件加速”。', true);
   if (!LOCAL) $('play').disabled = true;
 }
-if (LOCAL) window.__fps = { me, remotes, info, onMessage, send, tryFire, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
+if (LOCAL) window.__fps = { me, remotes, info, onMessage, send, tryFire, meleeAttack, switchSlot, startInspect, autoAim, curWeaponId, loadout, choose, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
 
 $('room').addEventListener('input', updateShare);
 $('test-step').addEventListener('click', () => {
@@ -1030,6 +1216,96 @@ $('copy').addEventListener('click', async () => {
   setTimeout(() => { $('copy').textContent = '复制'; }, 1500);
 });
 $('share-link').addEventListener('click', (e) => e.preventDefault());
+
+// ---------- 背包（B） ----------
+function rpm(st) { return Math.round(60000 / st.fireMs); }
+
+function weaponCard(id, kind) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'card';
+  b.dataset.id = id;
+  b.dataset.kind = kind;
+  const name = document.createElement('b');
+  const meta = document.createElement('small');
+  if (kind === 'knife') {
+    name.textContent = KNIVES[id];
+    meta.textContent = '左键 50 · 右键重击 75';
+  } else {
+    const st = WEAPON_STATS[id];
+    name.textContent = st.name;
+    const dmg = st.pellets ? `${st.pellets}×${st.body}` : `${st.body}`;
+    meta.textContent = `身体 ${dmg} · 爆头 ${st.pellets ? st.pellets + '×' + st.head : st.head} · ${rpm(st)} 发/分 · 弹匣 ${st.mag}`;
+  }
+  b.append(name, meta);
+  b.addEventListener('click', () => choose(kind, id));
+  return b;
+}
+
+function buildBuyMenu() {
+  for (const id of PRIMARIES) $('buy-primary').appendChild(weaponCard(id, 'primary'));
+  for (const id of SECONDARIES) $('buy-secondary').appendChild(weaponCard(id, 'secondary'));
+  for (const id of Object.keys(KNIVES)) $('buy-knife').appendChild(weaponCard(id, 'knife'));
+  markChosen();
+}
+
+function markChosen() {
+  for (const el of document.querySelectorAll('#buy .card')) {
+    el.classList.toggle('on', loadout[el.dataset.kind] === el.dataset.id);
+  }
+}
+
+function choose(kind, id) {
+  loadout[kind] = id;
+  store.set('fps.loadout', JSON.stringify(loadout));
+  markChosen();
+  sfx.click();
+  const now = performance.now();
+  if (kind === 'knife') {
+    // 刀只是外观，随时生效
+    for (const vm of Object.values(knifeModels)) resetInspect(vm);
+    updateAmmo();
+    $('buy-note').textContent = '';
+    return;
+  }
+  if (!inGame) return;
+  if (me.alive && now - me.spawnAt < BUY_WINDOW_MS) {
+    me.equip[kind] = id;
+    me.ammo[id] = WEAPON_STATS[id].mag;
+    if (me.slot === kind) {
+      me.drawUntil = now + DRAW_MS;
+      me.reloadUntil = 0;
+    }
+    updateAmmo();
+    $('buy-note').textContent = '已换上。';
+  } else {
+    $('buy-note').textContent = '复活 10 秒后换武器，下次复活生效。';
+  }
+}
+
+function toggleBuy() {
+  if ($('buy').hidden) openBuy();
+  else closeBuy(true);
+}
+
+function openBuy() {
+  $('buy-note').textContent = inGame && me.alive && performance.now() - me.spawnAt < BUY_WINDOW_MS
+    ? '复活 10 秒内换武器立即生效。' : (inGame ? '现在换武器，下次复活生效（刀的外观随时生效）。' : '');
+  $('buy').hidden = false;
+  $('pause').hidden = true;
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function closeBuy(relock) {
+  $('buy').hidden = true;
+  if (!inGame) return;
+  if (relock) lock();
+  if (!locked) $('pause').hidden = false;
+}
+
+buildBuyMenu();
+$('buy-close').addEventListener('click', () => closeBuy(true));
+$('open-buy').addEventListener('click', openBuy);
 
 function play() {
   const name = $('name').value.trim().slice(0, 16);
@@ -1056,11 +1332,13 @@ document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   if (locked) {
     $('pause').hidden = true;
+    $('buy').hidden = true;
   } else {
     mouseDown = false;
+    me.adsHeld = false;
     keys.clear();
     if (chatOpen) closeChat();
-    if (inGame) $('pause').hidden = false;
+    if (inGame && $('buy').hidden) $('pause').hidden = false;
   }
 });
 
@@ -1075,9 +1353,27 @@ document.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('mousedown', (e) => {
   if (!locked) return;
-  if (e.button === 0) mouseDown = true;
-  if (e.button === 2) me.adsHeld = true;
+  const now = performance.now();
+  if (e.button === 0) {
+    mouseDown = true;
+    me.clickAt = now;
+  }
+  if (e.button === 2) {
+    me.adsHeld = true;
+    if (me.slot === 'melee') meleeAttack(true, now);
+  }
 });
+// 滚轮切枪；游戏中屏蔽 Ctrl+滚轮 缩放网页
+let lastWheel = 0;
+document.addEventListener('wheel', (e) => {
+  if (!inGame) return;
+  e.preventDefault();
+  if (!locked || Math.abs(e.deltaY) < 1) return;
+  const now = performance.now();
+  if (now - lastWheel < 120) return;
+  lastWheel = now;
+  cycleSlot(e.deltaY > 0 ? 1 : -1);
+}, { passive: false });
 document.addEventListener('mouseup', (e) => {
   if (e.button === 0) mouseDown = false;
   if (e.button === 2) me.adsHeld = false;
@@ -1112,17 +1408,38 @@ $('chat').addEventListener('keydown', (e) => {
   }
 });
 
+// 游戏里用到的键：全屏时用 Keyboard Lock 接管，避免 Ctrl+W 等快捷键关掉网页
+const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'KeyR', 'KeyB', 'KeyY', 'KeyT', 'Space', 'Tab',
+  'ControlLeft', 'ControlRight', 'Digit1', 'Digit2', 'Digit3', 'CapsLock', 'ShiftLeft'];
+
 document.addEventListener('keydown', (e) => {
-  if (!inGame || chatOpen) return;
+  if (chatOpen) return;
+  if (e.code === 'KeyB' && !e.repeat && (inGame || !$('buy').hidden)) {
+    e.preventDefault();
+    toggleBuy();
+    return;
+  }
+  if (!$('buy').hidden && e.code === 'Escape') {
+    closeBuy(false);
+    return;
+  }
+  if (!inGame) return;
   if (e.code === 'Tab') {
     e.preventDefault();
     $('scoreboard').hidden = false;
     renderScores();
   }
   if (!locked) return;
+  // 屏蔽 Ctrl+S / Ctrl+D 等浏览器快捷键（Ctrl+W 只能靠全屏键盘锁定）
+  if (e.ctrlKey || GAME_KEYS.includes(e.code)) e.preventDefault();
   keys.add(e.code);
-  if (e.code === 'Space') e.preventDefault();
-  if (e.code === 'KeyR') startReload(performance.now());
+  if (e.repeat) return;
+  const now = performance.now();
+  if (e.code === 'KeyR') startReload(now);
+  if (e.code === 'KeyY') startInspect(now);
+  if (e.code === 'Digit1') switchSlot('primary', now);
+  if (e.code === 'Digit2') switchSlot('secondary', now);
+  if (e.code === 'Digit3') switchSlot('melee', now);
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault();
     openChat();
@@ -1131,6 +1448,12 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'Tab' && !intermission) $('scoreboard').hidden = true;
+});
+// 游戏中关闭/刷新网页前先确认（防止误按 Ctrl+W）
+window.addEventListener('beforeunload', (e) => {
+  if (!inGame) return;
+  e.preventDefault();
+  e.returnValue = '';
 });
 window.addEventListener('blur', () => { keys.clear(); mouseDown = false; });
 
@@ -1141,6 +1464,49 @@ window.addEventListener('resize', () => {
   gunCamera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ---------- 自瞄（按住 Caps Lock） ----------
+// 在看得见的人里，挑离准心角度最近的，镜头快速转过去对准胸口
+const tmpPose = new THREE.Vector3();
+let aimTarget = null;
+function autoAim(dt) {
+  aimTarget = null;
+  if (!keys.has('CapsLock') || !me.alive || !locked || chatOpen) {
+    $('aim-ind').hidden = true;
+    return;
+  }
+  const eye = camera.position;
+  const fx = -Math.sin(me.yaw) * Math.cos(me.pitch);
+  const fy = Math.sin(me.pitch);
+  const fz = -Math.cos(me.yaw) * Math.cos(me.pitch);
+  let best = AIM_MAX_ANGLE;
+  let goal = null;
+  for (const r of remotes.values()) {
+    if (!r.alive) continue;
+    const tx = r.pos.x - eye.x;
+    const ty = r.pos.y + r.height * 0.68 - eye.y;
+    const tz = r.pos.z - eye.z;
+    const d = Math.hypot(tx, ty, tz);
+    if (d < 0.5) continue;
+    const dir = [tx / d, ty / d, tz / d];
+    if (rayMap([eye.x, eye.y, eye.z], dir, d) < d - 0.4) continue; // 被墙挡住
+    const ang = Math.acos(Math.max(-1, Math.min(1, dir[0] * fx + dir[1] * fy + dir[2] * fz)));
+    if (ang < best) {
+      best = ang;
+      goal = { yaw: Math.atan2(-tx, -tz), pitch: Math.atan2(ty, Math.hypot(tx, tz)) };
+      aimTarget = r;
+    }
+  }
+  $('aim-ind').hidden = false;
+  $('aim-ind').classList.toggle('on', !!goal);
+  if (!goal) return;
+  const k = 1 - Math.exp(-dt * 22);
+  let dy = goal.yaw - me.yaw;
+  dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  me.yaw += dy * k;
+  me.pitch += (goal.pitch - me.pitch) * k;
+  me.recoil = 0;
+}
 
 // ---------- 主循环 ----------
 let last = performance.now();
@@ -1170,15 +1536,24 @@ function frame(now) {
 
     if (me.reloadUntil && now >= me.reloadUntil) {
       me.reloadUntil = 0;
-      me.ammo = MAG;
+      me.ammo[me.reloadWeapon] = WEAPON_STATS[me.reloadWeapon].mag;
       updateAmmo();
     }
-    if (mouseDown) tryFire(now);
+    autoAim(frameDt);
+    const st = curStats();
+    if (st.slot === 'melee') {
+      if (mouseDown) meleeAttack(false, now);
+    } else if (st.auto) {
+      if (mouseDown) tryFire(now);
+    } else if (me.clickAt && now - me.clickAt < 200) {
+      // 半自动：每按一下打一发；冷却中按下的会在 200ms 内补发
+      if (tryFire(now)) me.clickAt = 0;
+    }
     me.bloom = Math.max(0, me.bloom - 0.05 * (1 / 60));
 
     if (me.alive && now - lastSend >= SEND_MS) {
       lastSend = now;
-      send({ t: 's', p: [r3(me.pos.x), r3(me.pos.y), r3(me.pos.z)], r: [r3(me.yaw), r3(me.pitch)] });
+      send({ t: 's', p: [r3(me.pos.x), r3(me.pos.y), r3(me.pos.z)], r: [r3(me.yaw), r3(me.pitch)], c: me.crouch ? 1 : 0, w: curWeaponId() });
     }
     if (now - lastPing > 2000) {
       lastPing = now;
@@ -1189,44 +1564,71 @@ function frame(now) {
       // 死亡视角：慢慢下沉
       camera.position.y = Math.max(me.pos.y + 0.3, camera.position.y - 0.02);
     } else {
-      camera.position.set(me.pos.x, me.pos.y + EYE, me.pos.z);
+      me.eye += ((me.crouch ? CROUCH_EYE : EYE) - me.eye) * Math.min(1, frameDt * 14);
+      camera.position.set(me.pos.x, me.pos.y + me.eye, me.pos.z);
     }
     camera.rotation.set(me.pitch, me.yaw, 0);
 
-    // 开镜：右键按住；换弹/死亡时自动退镜
-    const adsTarget = me.adsHeld && me.alive && locked && !(me.reloadUntil > now) ? 1 : 0;
+    // 开镜：右键按住；换弹/死亡/拉栓时自动退镜；刀没有开镜
+    const adsTarget = me.adsHeld && me.alive && locked && st.slot !== 'melee'
+      && !(me.reloadUntil > now) && now >= me.adsBlockUntil && now >= me.drawUntil ? 1 : 0;
     me.ads += (adsTarget - me.ads) * Math.min(1, frameDt * 14);
     if (Math.abs(me.ads - adsTarget) < 0.001) me.ads = adsTarget;
-    const fov = HIP_FOV + (ADS_FOV - HIP_FOV) * me.ads;
+    if (me.ads > 0.2) me.inspectStart = 0;
+    const fov = HIP_FOV + ((st.adsFov || HIP_FOV) - HIP_FOV) * me.ads;
     if (Math.abs(camera.fov - fov) > 0.01) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
       gunCamera.fov = 60 - 15 * me.ads;
       gunCamera.updateProjectionMatrix();
     }
-    $('crosshair').style.opacity = String(1 - me.ads);
+    const scoped = st.scope && me.ads > 0.7;
+    $('scope').hidden = !scoped;
+    $('crosshair').style.opacity = String(st.slot === 'melee' ? 0.6 : 1 - me.ads);
 
     const rt = now - INTERP_MS;
     for (const r of remotes.values()) r.update(rt, now, frameDt);
 
-    // 枪模：走路晃动 + 后坐力 + 换弹动画
+    // 武器模型：走路晃动 + 后坐力 + 换弹 / 切枪 / 检视 / 挥刀动画
+    const vm = curVM();
+    for (const m of [...Object.values(viewmodels), ...Object.values(knifeModels)]) m.group.visible = m === vm && me.alive && !scoped;
     const horiz = Math.hypot(me.vel.x, me.vel.z);
     if (me.onGround) bob += horiz * 0.016;
     me.kick = Math.max(0, me.kick - 0.15);
     const reloading = me.reloadUntil > now;
-    const rk = reloading ? Math.sin(((me.reloadUntil - now) / RELOAD_MS) * Math.PI) : 0;
+    const reloadMs = reloading ? WEAPON_STATS[me.reloadWeapon].reload : 1;
+    const rk = reloading ? Math.sin(((me.reloadUntil - now) / reloadMs) * Math.PI) : 0;
+    const draw = Math.max(0, (me.drawUntil - now) / DRAW_MS);
     const sway = 0.012 * (horiz / WALK) * (1 - me.ads * 0.8);
-    gun.position.lerpVectors(GUN_REST, GUN_ADS, me.ads);
-    gun.position.x += Math.sin(bob) * sway;
-    gun.position.y += Math.abs(Math.cos(bob)) * sway - rk * 0.15;
-    gun.position.z += me.kick * (0.06 - me.ads * 0.035);
-    gun.rotation.set(me.kick * 0.08 - rk * 0.6, 0, rk * 0.3);
-    gun.visible = me.alive;
-    if (flash.visible && now - me.lastFire > 45) flash.visible = false;
+    const pos = tmpPose.copy(vm.rest);
+    if (vm.kind === 'gun') pos.lerp(vm.ads, me.ads);
+    const rot = { x: me.kick * 0.08 - rk * 0.6 - draw * 0.9, y: 0, z: rk * 0.3 };
+    pos.x += Math.sin(bob) * sway;
+    pos.y += Math.abs(Math.cos(bob)) * sway - rk * 0.15 - draw * 0.2;
+    pos.z += me.kick * (0.06 - me.ads * 0.035);
+    if (me.inspectStart) {
+      const t = (now - me.inspectStart) / inspectDuration();
+      if (t >= 1) {
+        me.inspectStart = 0;
+        resetInspect(vm);
+      } else {
+        applyInspect(vm, t, pos, rot);
+      }
+    } else if (vm.kind === 'knife') {
+      resetInspect(vm);
+    }
+    if (me.meleeStart) {
+      const t = (now - me.meleeStart) / (me.meleeHeavy ? 650 : 380);
+      if (t >= 1) me.meleeStart = 0;
+      else applyMelee(me.meleeHeavy, t, pos, rot);
+    }
+    vm.group.position.copy(pos);
+    vm.group.rotation.set(rot.x, rot.y, rot.z);
+    if (vm.flash && vm.flash.visible && now - me.lastFire > 45) vm.flash.visible = false;
 
     const bar = $('reload-bar');
     bar.classList.toggle('on', reloading);
-    if (reloading) bar.firstElementChild.style.width = `${(1 - (me.reloadUntil - now) / RELOAD_MS) * 100}%`;
+    if (reloading) bar.firstElementChild.style.width = `${(1 - (me.reloadUntil - now) / reloadMs) * 100}%`;
 
     const gap = 4 + currentSpread() * 260;
     $('crosshair').style.setProperty('--gap', `${gap.toFixed(1)}px`);
@@ -1235,7 +1637,8 @@ function frame(now) {
     const a = now * 0.00005;
     camera.position.set(Math.sin(a) * 34, 16, Math.cos(a) * 34);
     camera.lookAt(0, 0, 0);
-    gun.visible = false;
+    for (const m of [...Object.values(viewmodels), ...Object.values(knifeModels)]) m.group.visible = false;
+    $('scope').hidden = true;
   }
 
   updateEffects(now);
