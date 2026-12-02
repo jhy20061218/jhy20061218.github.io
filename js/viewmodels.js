@@ -722,8 +722,15 @@ const STAB = [[0, 0, 0, 0, 0, 0, 0],
   [0.42, -0.1, 0.02, -0.28, -0.2, 0.25, 0.1],
   [0.6, -0.1, 0.02, -0.26, -0.2, 0.25, 0.1],
   [1, 0, 0, 0, 0, 0, 0]];
-export function applyMelee(heavy, t, pos, rot, alt = false) {
-  const [x, y, z, rx, ry, rz] = keyframes(heavy ? STAB : alt ? BACKHAND : SLASH, t);
+// 爪刀重击：先往右后方拉开，再顺着钩尖的方向（画面里朝左、略往前上）勾过去，钩尖带头
+const HOOK = [[0, 0, 0, 0, 0, 0, 0],
+  [0.3, 0.07, -0.03, 0.06, -0.15, -0.45, -0.2],
+  [0.45, -0.2, 0.05, -0.16, 0.2, 0.65, 0.3],
+  [0.6, -0.22, 0.05, -0.16, 0.22, 0.7, 0.3],
+  [1, 0, 0, 0, 0, 0, 0]];
+export function applyMelee(heavy, t, pos, rot, alt = false, type = '') {
+  const frames = heavy ? (type === 'karambit' ? HOOK : STAB) : alt ? BACKHAND : SLASH;
+  const [x, y, z, rx, ry, rz] = keyframes(frames, t);
   pos.x += x; pos.y += y; pos.z += z;
   rot.x += rx; rot.y += ry; rot.z += rz;
 }

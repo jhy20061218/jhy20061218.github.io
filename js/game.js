@@ -1,9 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=11';
-import * as sfx from './audio.js?v=11';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=11';
-import { Character } from './character.js?v=11';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=11';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=12';
+import * as sfx from './audio.js?v=12';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=12';
+import { Character } from './character.js?v=12';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=12';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -1873,7 +1873,7 @@ function frame(now) {
     if (me.meleeStart && vm.kind === 'knife') {
       const t = (now - me.meleeStart) / (me.meleeHeavy ? 650 : 380);
       if (t >= 1) me.meleeStart = 0;
-      else applyMelee(me.meleeHeavy, t, pos, rot, me.meleeAlt);
+      else applyMelee(me.meleeHeavy, t, pos, rot, me.meleeAlt, vm.type);
     }
     vm.group.position.copy(pos);
     vm.group.rotation.set(rot.x, rot.y, rot.z);
