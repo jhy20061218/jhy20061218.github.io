@@ -1,9 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=12';
-import * as sfx from './audio.js?v=12';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=12';
-import { Character } from './character.js?v=12';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=12';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=13';
+import * as sfx from './audio.js?v=13';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=13';
+import { Character } from './character.js?v=13';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=13';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);

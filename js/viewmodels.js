@@ -162,41 +162,63 @@ export function buildFist(r = 0.016) {
   pad.scale.set(0.008, 0.032, 0.026);
   pad.position.set(r + 0.02, 0, 0.022);
   g.add(pad);
-  // 四根手指（食指在 +Y）。关节绕局部 Y 轴弯，正角度往掌心（-X）弯
+  // 四根手指（食指在 +Y）。关节绕局部 Y 轴弯，正角度往掌心（-X）弯。
+  // 每根手指长短粗细不一样，指根（掌指关节）也不在一条直线上：中指最长，小指最短、指根更靠后
+  const FINGERS = [
+    { y: 0.026, phi: 0.45, len: 1.0, t: 0.0086 },  // 食指
+    { y: 0.0075, phi: 0.36, len: 1.08, t: 0.009 }, // 中指
+    { y: -0.0115, phi: 0.22, len: 1.0, t: 0.0086 }, // 无名指
+    { y: -0.0285, phi: 0.05, len: 0.8, t: 0.0074 }, // 小指
+  ];
   const fingers = [];
-  for (let i = 0; i < 4; i++) {
-    const t = 0.0092 - i * 0.0005;
+  for (const F of FINGERS) {
+    const t = F.t;
     const R = r + t + 0.002;
-    const phi0 = 0.35;
     const root = new THREE.Group();
-    root.position.set(R * Math.cos(phi0), 0.027 - i * 0.019, -R * Math.sin(phi0));
+    root.position.set(R * Math.cos(F.phi), F.y, -R * Math.sin(F.phi));
     g.add(root);
-    const k = new THREE.Mesh(new THREE.SphereGeometry(t * 1.2, 10, 8), HAND.knuckle);
+    const k = new THREE.Mesh(new THREE.SphereGeometry(t * 1.05, 10, 8), HAND.knuckle);
     k.position.copy(root.position);
+    k.scale.set(0.9, 1.1, 1);
     g.add(k);
     const joints = [];
+    const Ls = PHALANX.map((L) => L * F.len);
     let parent = root;
-    PHALANX.forEach((L0, j) => {
-      const L = L0 * (1 - i * 0.06);
+    Ls.forEach((L, j) => {
       const joint = j === 0 ? root : new THREE.Group();
-      if (j > 0) { joint.position.z = -PHALANX[j - 1] * (1 - i * 0.06); parent.add(joint); }
-      const geo = new THREE.CapsuleGeometry(t, L, 4, 8);
+      if (j > 0) { joint.position.z = -Ls[j - 1]; parent.add(joint); }
+      const tj = t * (j === 2 ? 0.88 : 1); // 指尖那节细一点
+      const geo = new THREE.CapsuleGeometry(tj, L, 4, 8);
       geo.rotateX(-Math.PI / 2);
       geo.translate(0, 0, -L / 2);
-      joint.add(new THREE.Mesh(geo, HAND.glove));
+      const seg = new THREE.Mesh(geo, HAND.glove);
+      seg.scale.set(0.9, 1.08, 1); // 手指横截面略扁
+      joint.add(seg);
       joints.push(joint);
       parent = joint;
     });
     // 握拳时每个关节的角度：让手指贴着半径 R 的圆绕过去
-    const d = PHALANX.map((L) => (L * (1 - i * 0.06)) / R);
-    const fist = [phi0 + d[0] / 2, (d[0] + d[1]) / 2, (d[1] + d[2]) / 2];
+    const d = Ls.map((L) => L / R);
+    const fist = [F.phi + d[0] / 2, (d[0] + d[1]) / 2, (d[1] + d[2]) / 2];
     fingers.push({ joints, fist });
   }
-  // 拇指：握拳时压在食指上，张开时贴在手的侧面
-  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.04, 4, 10), HAND.glove);
-  g.add(thumb);
-  const thumbFist = { p: new THREE.Vector3(-r * 0.6, 0.04, 0.004), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.25, 0, 0.35)) };
-  const thumbOpen = { p: new THREE.Vector3(r + 0.012, 0.05, 0.006), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, 0, -0.2)) };
+  // 拇指：掌根的大鱼际肌 + 两节。握拳时从掌心那边绕出来，压在食指、中指的外侧；张开时贴在手的侧面
+  const thenar = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), HAND.glove);
+  thenar.scale.set(0.014, 0.022, 0.017);
+  g.add(thenar);
+  const thumbSeg = [0.034, 0.03].map((L, i) => {
+    const geo = new THREE.CapsuleGeometry(i ? 0.0088 : 0.0105, L, 4, 8);
+    geo.translate(0, L / 2, 0);
+    const m = new THREE.Mesh(geo, HAND.glove);
+    m.userData.L = L;
+    g.add(m);
+    return m;
+  });
+  const TF = [new THREE.Vector3(-0.016, 0.03, 0.036), new THREE.Vector3(-0.044, 0.034, 0.006), new THREE.Vector3(-0.036, 0.017, -0.026)];
+  const TO = [new THREE.Vector3(0.01, 0.028, 0.034), new THREE.Vector3(r + 0.012, 0.055, 0.022), new THREE.Vector3(r + 0.012, 0.082, 0.01)];
+  const tp = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const tdir = new THREE.Vector3();
+  const UPV = new THREE.Vector3(0, 1, 0);
   // 手腕（前臂从这里接出去）
   const wrist = new THREE.Object3D();
   wrist.position.set(r + 0.004, -0.006, 0.056);
@@ -209,8 +231,15 @@ export function buildFist(r = 0.016) {
   // c = 1 握拳，0 张开
   g.userData.setCurl = (c) => {
     for (const f of fingers) f.joints.forEach((j, n) => { j.rotation.y = OPEN_CURL[n] + (f.fist[n] - OPEN_CURL[n]) * c; });
-    thumb.position.lerpVectors(thumbOpen.p, thumbFist.p, c);
-    thumb.quaternion.slerpQuaternions(thumbOpen.q, thumbFist.q, c);
+    for (let i = 0; i < 3; i++) tp[i].lerpVectors(TO[i], TF[i], c);
+    thenar.position.copy(tp[0]);
+    thumbSeg.forEach((m, i) => {
+      tdir.subVectors(tp[i + 1], tp[i]);
+      const len = tdir.length();
+      m.position.copy(tp[i]);
+      m.quaternion.setFromUnitVectors(UPV, tdir.normalize());
+      m.scale.y = len / m.userData.L;
+    });
   };
   g.userData.setCurl(1);
   return g;
@@ -722,11 +751,11 @@ const STAB = [[0, 0, 0, 0, 0, 0, 0],
   [0.42, -0.1, 0.02, -0.28, -0.2, 0.25, 0.1],
   [0.6, -0.1, 0.02, -0.26, -0.2, 0.25, 0.1],
   [1, 0, 0, 0, 0, 0, 0]];
-// 爪刀重击：先往右后方拉开，再顺着钩尖的方向（画面里朝左、略往前上）勾过去，钩尖带头
+// 爪刀重击：先往下后方拉，再往上、往前勾（钩尖朝上带头），像从下往上撩
 const HOOK = [[0, 0, 0, 0, 0, 0, 0],
-  [0.3, 0.07, -0.03, 0.06, -0.15, -0.45, -0.2],
-  [0.45, -0.2, 0.05, -0.16, 0.2, 0.65, 0.3],
-  [0.6, -0.22, 0.05, -0.16, 0.22, 0.7, 0.3],
+  [0.3, 0.02, -0.1, 0.07, -0.45, -0.05, 0],
+  [0.45, -0.03, 0.13, -0.22, 0.6, 0.08, 0.05],
+  [0.6, -0.03, 0.14, -0.22, 0.65, 0.08, 0.05],
   [1, 0, 0, 0, 0, 0, 0]];
 export function applyMelee(heavy, t, pos, rot, alt = false, type = '') {
   const frames = heavy ? (type === 'karambit' ? HOOK : STAB) : alt ? BACKHAND : SLASH;
