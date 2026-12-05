@@ -300,6 +300,7 @@ function populate(g) {
   if (left) mirror.scale.y = -1;
   mirror.add(holder);
   g.add(mirror);
+  g.userData.bones = bones;
   // 手腕点挂在手腕骨骼上，往前臂方向退一点（模型在手腕处是截断的）
   const wrist = g.userData.wrist;
   bones.get('wrist').add(wrist);

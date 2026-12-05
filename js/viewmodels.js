@@ -2,7 +2,7 @@
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { buildHand } from './hand.js?v=16';
+import { buildHand } from './hand.js?v=17';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------- 材质 ----------
@@ -505,6 +505,17 @@ function placeFist(fist, pos, axis, wristDir) {
   fist.position.set(...pos);
 }
 
+// 按“柄方向 + 手背朝向”摆手（手腕方向由 tilt 决定，顺着前臂）
+function placeByBack(fist, pos, axis, back) {
+  const y = new THREE.Vector3(...axis).normalize();
+  const x = new THREE.Vector3(...back);
+  x.addScaledVector(y, -x.dot(y)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  _m.makeBasis(x, y, z);
+  fist.quaternion.setFromRotationMatrix(_m);
+  fist.position.set(...pos);
+}
+
 export function buildGun(id, { hands = true } = {}) {
   const group = new THREE.Group();
   const spec = GUN_BUILDERS[id](group);
@@ -539,9 +550,10 @@ export function buildGun(id, { hands = true } = {}) {
     group.add(r);
     // 左手是镜像的右手，拇指那头在 -Y，所以柄的方向反过来传
     // 手枪：左手手心贴在握把左侧，手指包住右手手指的外面（所以握的半径要大一圈）
-    const l = buildHand(spec.pistol ? 0.03 : 0.017, { left: true });
+    const l = buildHand(spec.pistol ? 0.03 : 0.017, { left: true, tilt: spec.pistol ? 0 : 0.55 });
     if (spec.pistol) placeFist(l, spec.fore, [0.15, -1, 0.3], [-0.7, -0.6, 0.7]);
-    else placeFist(l, spec.fore, [0, 0, 1], [-1, -0.35, 0.35]); // 手心朝上托住护木，手指从右侧包上来，拇指在左侧朝前
+    // 步枪类：手心朝上托住护木，护木斜着穿过手心（tilt），手腕顺着前臂往左后方，拇指在左侧朝前
+    else placeByBack(l, spec.fore, [0, 0, 1], [-0.3, -1, 0]);
     group.add(l);
     vm.handR = r;
     vm.handL = l;
@@ -820,7 +832,7 @@ function loadExternalKnife(type, ss, vm) {
     const c = box.getCenter(new THREE.Vector3());
     holder.position.set(-box.min.x - cfg.handle, 0.013 - c.y, -c.z);
     ss.add(holder);
-    ss.updateMatrixWorld(true);
+    centerHandle(ss);
   });
 }
 
@@ -849,6 +861,30 @@ function poseQuat(p) {
 
 // 刀形空间里刀柄中心的位置（拳头握在这里）
 const HANDLE_C = [-0.055, 0.013, 0];
+
+// 量出刀柄（刀形空间 x 在 -0.085..-0.025 这一段）的实际中心，把它对准拳头的握持轴。
+// 每把刀的刀柄粗细、弯曲都不一样（爪刀的柄是往下弯的），按固定的点对准会让刀柄穿进手指
+const _hv = new THREE.Vector3();
+const _hm = new THREE.Matrix4();
+function centerHandle(ss) {
+  ss.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(ss.matrixWorld).invert();
+  let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  ss.traverse((o) => {
+    if (!o.isMesh) return;
+    _hm.multiplyMatrices(inv, o.matrixWorld);
+    const p = o.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      _hv.fromBufferAttribute(p, i).applyMatrix4(_hm);
+      if (_hv.x < -0.085 || _hv.x > -0.025) continue;
+      y0 = Math.min(y0, _hv.y); y1 = Math.max(y1, _hv.y);
+      z0 = Math.min(z0, _hv.z); z1 = Math.max(z1, _hv.z);
+    }
+  });
+  if (y0 > y1) return;
+  ss.position.y = -(y0 + y1) / 2;
+  ss.position.z = -(z0 + z1) / 2;
+}
 
 // 转刀时：手张开、往刀身平面外侧挪一点（at：手在刀形平面里的位置），刀在平面里转，不会穿过手
 // turns：检视转几圈（蝴蝶刀是开合几次）；draw：掏刀时转几圈
@@ -925,7 +961,7 @@ export function buildKnife(type) {
   const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3(), spinTurns: SPIN[type].draw };
   poseKnife(vm);
   if (EXT_KNIVES[type]) loadExternalKnife(type, ss, vm);
-  else Object.assign(vm, KNIFE_BUILDERS[type](ss));
+  else { Object.assign(vm, KNIFE_BUILDERS[type](ss)); centerHandle(ss); }
   return vm;
 }
 

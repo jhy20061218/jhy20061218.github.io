@@ -2,7 +2,7 @@
 // 手和脚用两段式 IK（反向运动学）对准枪的握把 / 地面，所以走路、蹲下、开枪、换弹、挥刀、切枪、倒地都有动作。
 // 约定：人物局部坐标 -Z 朝前，原点在两脚之间的地面上。
 import * as THREE from './vendor/three.module.min.js';
-import { buildGun, reloadPose, setReloadParts } from './viewmodels.js?v=16';
+import { buildGun, reloadPose, setReloadParts } from './viewmodels.js?v=17';
 
 const GUN_SCALE = 1.25;
 const UP = new THREE.Vector3(0, 1, 0);

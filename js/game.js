@@ -1,10 +1,11 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=16';
-import * as sfx from './audio.js?v=16';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=16';
-import { Character } from './character.js?v=16';
-import { PostFX } from './post.js?v=16';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=16';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=17';
+import * as sfx from './audio.js?v=17';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=17';
+import { Character } from './character.js?v=17';
+import { PostFX } from './post.js?v=17';
+import { buildProp, PROP_KINDS } from './props.js?v=17';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=17';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -417,7 +418,9 @@ function applyPBR(mat, id, meters, { color = 0xffffff, roughness = 1, normal = 1
 applyPBR(floor.material, 'concrete_floor_worn_001', 2, { repeat: ARENA, color: 0xd8d8d8 });
 applyPBR(MATS.wall, 'concrete_wall_008', 2.5, { color: 0xf2efe8 });
 applyPBR(MATS.platform, 'concrete_floor_02', 2, { color: 0xe6e2da });
-applyPBR(MATS.cover, 'concrete_wall_004', 1.2, { color: 0xdfe6dc });
+// 防撞墩：浇筑混凝土
+const barrierMat = new THREE.MeshStandardMaterial({ color: 0xb8b3aa, roughness: 0.9, envMapIntensity: 0.5 });
+applyPBR(barrierMat, 'concrete_wall_008', 2.5, { color: 0xe4e0d8 });
 applyPBR(MATS.pillar, 'red_brick_03', 1, { normal: 1.2 });
 applyPBR(MATS.crate, 'weathered_brown_planks', 1, { repeat: 1 });
 
@@ -457,6 +460,10 @@ function worldBox(bx) {
 }
 
 for (const bx of BOXES) {
+  if (PROP_KINDS.has(bx.kind)) {
+    if (!noWebGL) scene.add(buildProp(bx, { concrete: barrierMat }));
+    continue;
+  }
   const geo = worldBox(bx);
   const mesh = new THREE.Mesh(geo, MATS[bx.kind]);
   mesh.castShadow = bx.kind !== 'wall';
@@ -476,7 +483,7 @@ const contactTex = canvasTex(64, (g, s) => {
 contactTex.wrapS = contactTex.wrapT = THREE.ClampToEdgeWrapping;
 const contactMat = new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 for (const bx of BOXES) {
-  if (bx.min[1] > 0.01 || bx.kind === 'wall') continue;
+  if (bx.min[1] > 0.01 || bx.kind === 'wall' || bx.kind === 'barrel') continue;
   const cx = (bx.min[0] + bx.max[0]) / 2;
   const cz = (bx.min[2] + bx.max[2]) / 2;
   const w = bx.max[0] - bx.min[0];
