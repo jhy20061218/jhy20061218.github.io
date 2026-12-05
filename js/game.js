@@ -1,10 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=14';
-import * as sfx from './audio.js?v=14';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=14';
-import { Character } from './character.js?v=14';
-import { PostFX } from './post.js?v=14';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=14';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=15';
+import * as sfx from './audio.js?v=15';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=15';
+import { Character } from './character.js?v=15';
+import { PostFX } from './post.js?v=15';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=15';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -82,7 +82,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(HORIZON);
 scene.fog = new THREE.Fog(HORIZON, 55, 150);
 
-const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.1, 400); // 枪模在单独场景里，主相机近平面可以远一点，深度精度更好
 camera.rotation.order = 'YXZ';
 
 // 渐变天空球（带云和太阳光晕）
@@ -309,10 +309,11 @@ const wallMat = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({
   color, map: concreteTex, normalMap: concreteNormal, roughness, vertexColors: true, envMapIntensity: 0.55,
 });
 const MATS = {
-  wall: wallMat(0x5d6878),
-  platform: wallMat(0xece6da, 0.8),
-  cover: wallMat(0x4f86c6, 0.7),
-  pillar: wallMat(0xd95d39, 0.75),
+  // 写实配色：浇筑混凝土外墙、浅色平台、灰绿色混凝土掩体、旧红砖色柱子
+  wall: wallMat(0x8f8a80, 0.9),
+  platform: wallMat(0xc9c1b2, 0.85),
+  cover: wallMat(0x6e7a6c, 0.82),
+  pillar: wallMat(0xa2593a, 0.8),
   crate: new THREE.MeshStandardMaterial({ map: crateTex, normalMap: crateNormal, roughness: 0.8, vertexColors: true, envMapIntensity: 0.4 }),
 };
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 });

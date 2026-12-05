@@ -1,141 +1,489 @@
-// 第一人称武器模型 + 检视/攻击动画。全部用简单几何体拼出来（不需要模型文件）。
+// 第一人称武器模型 + 检视/攻击动画。枪是用侧面轮廓挤出 + 圆柱等零件拼出来的（不需要模型文件）。
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
+// ---------- 材质 ----------
+function canvasTexture(size, draw, srgb = true) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+// 木纹：枪托、护木、转轮握把
+const woodMap = canvasTexture(256, (g, s) => {
+  g.fillStyle = '#6a3d20';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 90; i++) {
+    const y = Math.random() * s;
+    g.strokeStyle = `rgba(${Math.random() < 0.5 ? '40,18,6' : '150,95,55'},${0.15 + Math.random() * 0.3})`;
+    g.lineWidth = 0.6 + Math.random() * 2;
+    g.beginPath();
+    g.moveTo(0, y);
+    for (let x = 0; x <= s; x += 16) g.lineTo(x, y + Math.sin(x * 0.03 + i) * 3);
+    g.stroke();
+  }
+});
+// 防滑颗粒：聚合物握把
+const stippleMap = canvasTexture(128, (g, s) => {
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = Math.random() < 0.5 ? '#5a5a5a' : '#a0a0a0';
+    g.fillRect(Math.random() * s, Math.random() * s, 1.5, 1.5);
+  }
+}, false);
+if (stippleMap) stippleMap.repeat.set(40, 40);
+// 帆布弹袋
+const canvasMap = canvasTexture(128, (g, s) => {
+  g.fillStyle = '#5b6146';
+  g.fillRect(0, 0, s, s);
+  g.fillStyle = 'rgba(0,0,0,0)';
+  for (let i = 0; i < s; i += 2) {
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(i, 0, 1, s);
+    g.fillStyle = 'rgba(255,255,255,0.05)';
+    g.fillRect(0, i, s, 1);
+  }
+});
+
+const std = (color, roughness, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 const M = {
-  dark: new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.5, metalness: 0.4 }),
-  black: new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.45, metalness: 0.5 }),
-  steel: new THREE.MeshStandardMaterial({ color: 0xc9d0d8, roughness: 0.22, metalness: 0.9 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7 }),
-  yellow: new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.6 }),
-  blue: new THREE.MeshStandardMaterial({ color: 0x3fa9f5, roughness: 0.6 }),
-  green: new THREE.MeshStandardMaterial({ color: 0x5c7a45, roughness: 0.8 }),
-  glove: new THREE.MeshStandardMaterial({ color: 0x2f3440, roughness: 0.9 }),
-  red: new THREE.MeshBasicMaterial({ color: 0xff2a2a }),
+  metal: std(0x3a3c40, 0.42, 0.55),          // 磷化钢 / 阳极氧化铝
+  metal2: std(0x3a3c40, 0.42, 0.55, { side: THREE.DoubleSide }),
+  metalDark: std(0x222326, 0.45, 0.5),
+  steel: std(0x8c9096, 0.32, 0.9),             // 抛光钢（转轮、枪栓）
+  barrel: std(0x2a2b2e, 0.35, 0.65),
+  polymer: std(0x26272a, 0.7, 0, { bumpMap: stippleMap, bumpScale: 0.6 }),
+  polymerSmooth: std(0x222326, 0.6, 0),
+  tan: std(0x9b8462, 0.75, 0, { bumpMap: stippleMap, bumpScale: 0.5 }),
+  od: std(0x4c5442, 0.78, 0, { bumpMap: stippleMap, bumpScale: 0.5 }),
+  wood: std(0xffffff, 0.5, 0, { map: woodMap }),
+  rubber: std(0x111214, 0.92, 0),
+  canvas: std(0xffffff, 0.95, 0, { map: canvasMap }),
+  brass: std(0xc49a4a, 0.3, 1),
+  bore: new THREE.MeshBasicMaterial({ color: 0x030303 }),
+  lens: std(0x2a4a6a, 0.05, 0.6, { transparent: true, opacity: 0.22, depthWrite: false }),
+  scopeLens: std(0x1b3550, 0.04, 0.9),
+  red: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.15, 0.1) }), // HDR，后期泛光会让它发光
+  fiber: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.8, 0.1) }),
 };
 
-function box(parent, w, h, d, x, y, z, mat = M.dark) {
+// ---------- 几何辅助 ----------
+function box(parent, w, h, d, x, y, z, mat = M.metal) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.position.set(x, y, z);
   parent.add(m);
   return m;
 }
 
-function cyl(parent, r, len, x, y, z, mat = M.black, seg = 14) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat);
-  m.rotation.x = Math.PI / 2; // 沿 Z 轴
+// 沿 Z 轴的圆柱；r2 给了就是锥形（r 在前 -Z，r2 在后）
+function tube(parent, r, len, x, y, z, mat = M.barrel, seg = 20, r2 = r, open = false) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r2, len, seg, 1, open), mat);
+  m.rotation.x = -Math.PI / 2;
   m.position.set(x, y, z);
   parent.add(m);
   return m;
 }
 
-function ironSight(g, y, rearZ, frontZ) {
-  box(g, 0.008, 0.02, 0.01, -0.012, y, rearZ);
-  box(g, 0.008, 0.02, 0.01, 0.012, y, rearZ);
-  box(g, 0.006, 0.022, 0.01, 0, y, frontZ);
+// 侧面轮廓挤出：pts 是 [z, y] 点列（侧视图），沿 X 挤出宽度 w，边缘倒角。真实枪械的外形基本都是这样的板件
+function side(parent, pts, w, mat = M.metal, { bevel = 0.0025, x = 0 } = {}) {
+  const s = new THREE.Shape();
+  pts.forEach(([z, y], i) => (i ? s.lineTo(-z, y) : s.moveTo(-z, y)));
+  const b = Math.min(bevel, w / 2 - 0.0005);
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: w - 2 * b, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.8, bevelSegments: 2, curveSegments: 4,
+  });
+  geo.translate(0, 0, -(w - 2 * b) / 2);
+  geo.rotateY(Math.PI / 2);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.x = x;
+  parent.add(m);
+  return m;
 }
 
+// 皮卡汀尼导轨：底座 + 一排横齿
+function rail(parent, z0, z1, y, w = 0.021, mat = M.metal) {
+  const len = Math.abs(z1 - z0);
+  const zc = (z0 + z1) / 2;
+  box(parent, w * 0.8, 0.005, len, 0, y + 0.0025, zc, mat);
+  for (let z = Math.min(z0, z1) + 0.004; z < Math.max(z0, z1) - 0.002; z += 0.01) {
+    box(parent, w, 0.0045, 0.0052, 0, y + 0.0068, z, mat);
+  }
+}
+
+function boreCap(parent, r, y, z) {
+  const d = new THREE.Mesh(new THREE.CircleGeometry(r, 16), M.bore);
+  d.rotation.y = Math.PI; // 朝前
+  d.position.set(0, y, z - 0.0005);
+  parent.add(d);
+}
+
+function ring(parent, r, t, x, y, z, mat = M.metal, seg = 28) {
+  const m = new THREE.Mesh(new THREE.TorusGeometry(r, t, 8, seg), mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+
+// 弧形弹匣的侧面轮廓（以弹匣组的原点为中心）
+function curvedMag(top, bottom, depth, curve) {
+  const back = [];
+  const front = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const y = top + (bottom - top) * t;
+    const dz = -curve * t * t;
+    back.push([depth / 2 + dz, y]);
+    front.push([-depth / 2 + dz, y]);
+  }
+  return [...back, ...front.reverse()];
+}
+
+// 枪口火焰：正面一团 + 两片交叉的长焰，颜色是 HDR 的，配合泛光
+const flashTex = canvasTexture(64, (g, s) => {
+  const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.25, 'rgba(255,220,150,0.9)');
+  gr.addColorStop(0.6, 'rgba(255,140,40,0.35)');
+  gr.addColorStop(1, 'rgba(255,100,20,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, s, s);
+});
 function muzzleFlash() {
-  const f = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.16, 0.16),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
+  const mat = new THREE.MeshBasicMaterial({
+    map: flashTex, color: new THREE.Color(3.5, 2.6, 1.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const f = new THREE.Group();
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.13), mat);
+  f.add(front);
+  for (const a of [0, Math.PI / 2]) {
+    const geo = new THREE.PlaneGeometry(0.07, 0.24);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, 0, -0.09);
+    const p = new THREE.Mesh(geo, mat);
+    p.rotation.z = a;
+    f.add(p);
+  }
   f.visible = false;
   return f;
 }
 
-// 每把枪：{ group, flash, sight(瞄具中心), rest(腰射位置), kind:'gun' }
-// grip：右手握把位置；fore：左手托枪位置；mag：弹匣（换弹时会被拔下来）；pump/bolt：泵动护木 / 枪栓
+// 每把枪：{ sight(瞄具中心), muzzle, grip(右手), fore(左手), mag/pump/bolt/drum(会动的部件), rest, adsZ }
 const GUN_BUILDERS = {
+  // 突击步枪：AR 平台卡宾枪，沙色枪托护木，红点瞄具
   rifle(g) {
-    box(g, 0.07, 0.09, 0.42, 0, 0, 0);
-    box(g, 0.035, 0.035, 0.22, 0, 0.015, -0.3);
-    box(g, 0.06, 0.12, 0.05, 0, -0.09, 0.08);
-    const mag = box(g, 0.05, 0.1, 0.06, 0, -0.08, -0.08, M.yellow);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.004, 8, 24), M.black);
-    ring.position.set(0, 0.083, -0.06);
-    g.add(ring);
-    box(g, 0.03, 0.02, 0.04, 0, 0.055, -0.06, M.black);
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 12), M.red);
-    dot.position.set(0, 0.083, -0.062);
+    // 上机匣 + 下机匣
+    side(g, [[0.1, -0.018], [0.1, 0.03], [-0.17, 0.03], [-0.17, -0.018]], 0.05, M.metal);
+    side(g, [[0.1, -0.018], [0.1, -0.05], [0.075, -0.058], [0.02, -0.058], [0.0, -0.046], [-0.045, -0.046], [-0.05, -0.064], [-0.112, -0.064], [-0.118, -0.046], [-0.14, -0.018]], 0.048, M.metal);
+    box(g, 0.002, 0.018, 0.05, 0.0255, 0.008, -0.01, M.metalDark); // 抛壳窗盖
+    tube(g, 0.0065, 0.028, 0.03, 0.016, 0.045, M.metal, 12); // 辅助推机柄
+    box(g, 0.032, 0.008, 0.022, 0, 0.026, 0.108, M.metalDark); // 拉机柄
+    side(g, [[0.035, -0.01], [0.028, -0.01], [0.031, 0.0], [0.038, 0.0]], 0.003, M.metalDark, { x: -0.0255 }); // 保险
+    // 握把 + 扳机护圈 + 扳机
+    side(g, [[0.062, -0.048], [0.036, -0.048], [0.058, -0.15], [0.07, -0.164], [0.1, -0.16], [0.092, -0.13], [0.086, -0.058]], 0.032, M.tan, { bevel: 0.006 });
+    side(g, [[0.036, -0.058], [0.036, -0.088], [-0.03, -0.088], [-0.035, -0.06], [-0.029, -0.058], [-0.026, -0.083], [0.031, -0.083], [0.031, -0.058]], 0.012, M.metalDark, { bevel: 0.001 });
+    side(g, [[0.008, -0.056], [0.0, -0.075], [0.005, -0.079], [0.013, -0.06]], 0.006, M.metalDark, { bevel: 0.001 });
+    // 缓冲管 + 伸缩托
+    tube(g, 0.015, 0.14, 0, 0.004, 0.17, M.metalDark);
+    side(g, [[0.17, 0.028], [0.3, 0.032], [0.31, 0.026], [0.31, -0.088], [0.295, -0.094], [0.255, -0.05], [0.2, -0.032], [0.17, -0.02]], 0.044, M.tan, { bevel: 0.005 });
+    side(g, [[0.307, 0.03], [0.322, 0.03], [0.322, -0.092], [0.307, -0.092]], 0.046, M.rubber, { bevel: 0.004 });
+    side(g, [[0.2, -0.02], [0.27, -0.02], [0.27, -0.03], [0.2, -0.03]], 0.047, M.polymer, { bevel: 0.002 }); // 调节杆
+    // 护木（八角形，M-LOK 槽）+ 导轨
+    const hg = tube(g, 0.028, 0.21, 0, 0.007, -0.275, M.tan, 8);
+    hg.rotation.y = Math.PI / 8;
+    for (const z of [-0.205, -0.245, -0.285, -0.325]) {
+      for (const sx of [-1, 1]) box(g, 0.003, 0.008, 0.026, sx * 0.0265, 0.007, z, M.metalDark);
+      box(g, 0.008, 0.003, 0.026, 0, -0.0195, z, M.metalDark);
+    }
+    rail(g, 0.1, -0.38, 0.03);
+    // 枪管 + 消焰器
+    tube(g, 0.0095, 0.1, 0, 0.007, -0.43);
+    tube(g, 0.0135, 0.05, 0, 0.007, -0.497, M.metalDark, 6);
+    for (const a of [0, 1, 2, 3, 4, 5]) {
+      const sl = box(g, 0.003, 0.012, 0.026, Math.cos(a) * 0.0125, 0.007 + Math.sin(a) * 0.0125, -0.5, M.bore);
+      sl.rotation.z = a;
+    }
+    boreCap(g, 0.0075, 0.007, -0.522);
+    // 弧形弹匣
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.08, -0.08);
+    side(mag, curvedMag(0.03, -0.12, 0.054, 0.03), 0.026, M.metal, { bevel: 0.002 });
+    side(mag, [[0.03, -0.12], [-0.034, -0.12], [-0.036, -0.132], [0.032, -0.132]].map(([z, y]) => [z - 0.03, y]), 0.03, M.polymer, { bevel: 0.002 });
+    for (const y of [-0.02, -0.05, -0.08]) box(mag, 0.027, 0.002, 0.045, 0, y, -0.03 * ((0.03 - y) / 0.15) ** 2, M.metalDark);
+    g.add(mag);
+    // 红点：底座 + 镜筒 + 前后镜框 + 镜片 + 亮度旋钮
+    box(g, 0.028, 0.012, 0.045, 0, 0.046, -0.06, M.metalDark);
+    box(g, 0.022, 0.012, 0.034, 0, 0.056, -0.06, M.metal);
+    tube(g, 0.021, 0.05, 0, 0.083, -0.06, M.metal2, 28, 0.021, true);
+    ring(g, 0.0215, 0.0035, 0, 0.083, -0.036, M.metal);
+    ring(g, 0.0215, 0.0035, 0, 0.083, -0.084, M.metal);
+    tube(g, 0.007, 0.012, 0.026, 0.083, -0.06, M.metalDark, 14).rotation.set(0, 0, Math.PI / 2);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0205, 24), M.lens);
+    lens.position.set(0, 0.083, -0.083);
+    g.add(lens);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0016, 12), M.red);
+    dot.position.set(0, 0.083, -0.08);
     g.add(dot);
-    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.015, -0.42], grip: [0, -0.085, 0.085], fore: [0, -0.03, -0.25], mag };
+    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.007, -0.53], grip: [0, -0.085, 0.085], fore: [0, -0.03, -0.25], mag };
   },
+
+  // 冲锋枪：紧凑的聚合物冲锋枪，弧形弹匣，觇孔照门
   smg(g) {
-    box(g, 0.065, 0.085, 0.3, 0, 0, -0.02);
-    box(g, 0.03, 0.03, 0.12, 0, 0.01, -0.22);
-    box(g, 0.05, 0.11, 0.045, 0, -0.08, 0.06);
-    const mag = box(g, 0.035, 0.17, 0.045, 0, -0.11, -0.09, M.blue);
-    box(g, 0.04, 0.05, 0.16, 0, -0.01, 0.2, M.black);
-    ironSight(g, 0.052, 0.08, -0.15);
-    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.01, -0.29], grip: [0, -0.08, 0.065], fore: [0, -0.035, -0.15], mag };
+    tube(g, 0.027, 0.27, 0, 0.012, -0.035, M.metal, 22); // 圆管机匣
+    tube(g, 0.028, 0.012, 0, 0.012, 0.1, M.metalDark, 22);
+    side(g, [[0.095, 0.0], [0.095, -0.044], [0.045, -0.05], [0.02, -0.04], [-0.07, -0.04], [-0.08, -0.01], [-0.08, 0.0]], 0.044, M.polymer, { bevel: 0.004 });
+    side(g, [[0.052, -0.044], [0.03, -0.044], [0.046, -0.136], [0.06, -0.15], [0.087, -0.146], [0.082, -0.12], [0.078, -0.05]], 0.032, M.polymer, { bevel: 0.006 });
+    side(g, [[0.03, -0.048], [0.03, -0.072], [-0.03, -0.072], [-0.034, -0.05], [-0.028, -0.048], [-0.025, -0.067], [0.025, -0.067], [0.025, -0.048]], 0.012, M.polymer, { bevel: 0.001 });
+    side(g, [[0.004, -0.044], [-0.003, -0.062], [0.002, -0.066], [0.009, -0.048]], 0.006, M.metalDark, { bevel: 0.001 });
+    // 护木
+    side(g, [[-0.08, 0.004], [-0.08, -0.036], [-0.22, -0.034], [-0.232, -0.02], [-0.232, 0.004]], 0.05, M.polymer, { bevel: 0.006 });
+    for (const z of [-0.11, -0.14, -0.17, -0.2]) for (const sx of [-1, 1]) box(g, 0.003, 0.006, 0.018, sx * 0.025, -0.016, z, M.metalDark);
+    // 枪管、枪口
+    tube(g, 0.0105, 0.07, 0, 0.012, -0.265);
+    tube(g, 0.0125, 0.02, 0, 0.012, -0.3, M.metalDark, 6);
+    boreCap(g, 0.0065, 0.012, -0.31);
+    // 拉机柄管 + 拉机柄
+    tube(g, 0.008, 0.2, 0, 0.042, -0.13, M.metalDark, 12);
+    box(g, 0.022, 0.007, 0.01, -0.016, 0.042, -0.19, M.metalDark);
+    // 照门：两侧护耳 + 觇孔环（中间是空的，开镜能看穿）
+    box(g, 0.03, 0.008, 0.02, 0, 0.042, 0.07, M.metalDark);
+    for (const sx of [-1, 1]) box(g, 0.004, 0.026, 0.014, sx * 0.012, 0.055, 0.07, M.metalDark);
+    ring(g, 0.0065, 0.0018, 0, 0.055, 0.07, M.metalDark, 20);
+    // 准星：护圈 + 柱
+    box(g, 0.02, 0.008, 0.016, 0, 0.043, -0.2, M.metalDark);
+    ring(g, 0.0105, 0.0018, 0, 0.055, -0.2, M.metalDark, 20);
+    box(g, 0.0028, 0.011, 0.004, 0, 0.0495, -0.2, M.metalDark);
+    // 折叠枪托（收起状态的两根钢杆 + 托板）
+    for (const sx of [-1, 1]) tube(g, 0.0045, 0.17, sx * 0.019, 0.004, 0.18, M.metalDark, 10);
+    side(g, [[0.255, 0.028], [0.27, 0.028], [0.27, -0.07], [0.255, -0.07]], 0.05, M.polymer, { bevel: 0.004 });
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.11, -0.09);
+    side(mag, curvedMag(0.07, -0.1, 0.042, 0.035), 0.028, M.metal, { bevel: 0.002 });
+    side(mag, [[0.024, -0.1], [-0.026, -0.1], [-0.027, -0.11], [0.025, -0.11]].map(([z, y]) => [z - 0.035, y]), 0.032, M.polymer, { bevel: 0.002 });
+    g.add(mag);
+    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.012, -0.315], grip: [0, -0.08, 0.065], fore: [0, -0.035, -0.15], mag };
   },
+
+  // 泵动霰弹枪：木质枪托和护木，鬼环照门
   shotgun(g) {
-    box(g, 0.07, 0.07, 0.4, 0, -0.01, -0.02);
-    cyl(g, 0.02, 0.38, 0, 0.008, -0.4);
-    const pump = box(g, 0.06, 0.05, 0.15, 0, -0.045, -0.3, M.wood);
-    box(g, 0.06, 0.1, 0.22, 0, -0.055, 0.27, M.wood);
-    box(g, 0.05, 0.1, 0.045, 0, -0.08, 0.1);
-    // 高位鬼环照门 + 准星柱：瞄具抬高，开镜时枪身在画面下方，不挡视线
-    box(g, 0.01, 0.04, 0.02, 0, 0.042, -0.02, M.black);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0025, 8, 20), M.black);
-    ring.position.set(0, 0.072, -0.02);
-    g.add(ring);
-    box(g, 0.006, 0.05, 0.01, 0, 0.045, -0.57, M.black);
-    box(g, 0.007, 0.007, 0.008, 0, 0.072, -0.57, M.yellow);
-    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.6], adsZ: 0.5, grip: [0, -0.08, 0.105], fore: [0, -0.06, -0.3], pump, shells: true };
+    side(g, [[0.075, 0.03], [-0.12, 0.03], [-0.132, 0.02], [-0.132, -0.042], [0.075, -0.042], [0.085, -0.02]], 0.05, M.metal);
+    box(g, 0.002, 0.022, 0.06, 0.0255, 0.008, -0.04, M.metalDark); // 抛壳窗
+    side(g, [[0.04, -0.042], [0.04, -0.07], [-0.03, -0.07], [-0.036, -0.044], [-0.03, -0.042], [-0.026, -0.064], [0.034, -0.064], [0.034, -0.042]], 0.012, M.metal, { bevel: 0.001 });
+    side(g, [[0.008, -0.042], [0.0, -0.06], [0.005, -0.064], [0.013, -0.046]], 0.006, M.metalDark, { bevel: 0.001 });
+    tube(g, 0.0125, 0.48, 0, 0.008, -0.36);
+    box(g, 0.007, 0.004, 0.46, 0, 0.022, -0.36, M.metalDark); // 通风瞄准肋
+    boreCap(g, 0.0095, 0.008, -0.6);
+    tube(g, 0.012, 0.4, 0, -0.024, -0.32, M.metalDark);
+    tube(g, 0.0135, 0.02, 0, -0.024, -0.525, M.metal);
+    box(g, 0.01, 0.034, 0.01, 0, -0.008, -0.51, M.metalDark); // 枪管箍
+    // 木质枪托（带手枪握把）+ 橡胶托底板
+    side(g, [[0.075, 0.03], [0.38, 0.004], [0.38, -0.1], [0.2, -0.062], [0.152, -0.066], [0.132, -0.142], [0.096, -0.142], [0.09, -0.06], [0.075, -0.042]], 0.042, M.wood, { bevel: 0.007 });
+    side(g, [[0.378, 0.007], [0.4, 0.007], [0.4, -0.104], [0.378, -0.104]], 0.044, M.rubber, { bevel: 0.004 });
+    // 泵动护木：带防滑槽
+    const pump = new THREE.Group();
+    pump.position.set(0, -0.045, -0.3);
+    tube(pump, 0.023, 0.15, 0, 0.021, 0, M.wood, 20);
+    for (let i = 0; i < 7; i++) ring(pump, 0.0228, 0.0022, 0, 0.021, -0.06 + i * 0.02, M.metalDark, 20);
+    g.add(pump);
+    // 鬼环照门 + 护耳 + 光纤准星
+    box(g, 0.012, 0.032, 0.016, 0, 0.045, -0.02, M.metalDark);
+    for (const sx of [-1, 1]) box(g, 0.004, 0.03, 0.016, sx * 0.017, 0.067, -0.02, M.metalDark);
+    ring(g, 0.011, 0.0025, 0, 0.072, -0.02, M.metalDark, 24);
+    box(g, 0.005, 0.045, 0.01, 0, 0.046, -0.57, M.metalDark);
+    box(g, 0.0035, 0.0035, 0.009, 0, 0.0705, -0.57, M.fiber);
+    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.61], adsZ: 0.5, grip: [0, -0.08, 0.105], fore: [0, -0.06, -0.3], pump, shells: true };
   },
+
+  // 栓动狙击枪：绿色聚合物枪托，长瞄准镜，枪口制退器
   sniper(g) {
-    box(g, 0.07, 0.085, 0.5, 0, 0, 0);
-    cyl(g, 0.017, 0.5, 0, 0.015, -0.48);
-    cyl(g, 0.026, 0.26, 0, 0.085, -0.06, M.black);
-    cyl(g, 0.032, 0.05, 0, 0.085, -0.2, M.black);
-    box(g, 0.015, 0.03, 0.02, 0, 0.055, -0.1, M.black);
-    box(g, 0.015, 0.03, 0.02, 0, 0.055, 0.02, M.black);
-    box(g, 0.05, 0.11, 0.045, 0, -0.08, 0.1);
-    box(g, 0.06, 0.11, 0.2, 0, -0.03, 0.32, M.green);
-    const mag = box(g, 0.045, 0.05, 0.08, 0, -0.06, -0.06, M.black);
-    const bolt = box(g, 0.04, 0.012, 0.012, 0.05, 0.02, 0.06, M.steel); // 拉栓
-    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.74], grip: [0, -0.08, 0.105], fore: [0, -0.035, -0.27], mag, bolt };
+    tube(g, 0.022, 0.26, 0, 0.015, -0.02, M.metal, 24);
+    box(g, 0.002, 0.016, 0.06, 0.0215, 0.02, 0.0, M.metalDark);
+    const brl = tube(g, 0.011, 0.55, 0, 0.015, -0.42, M.barrel, 20, 0.017);
+    brl.userData.barrel = true;
+    tube(g, 0.0165, 0.065, 0, 0.015, -0.725, M.metalDark, 16);
+    for (const sx of [-1, 1]) for (const z of [-0.712, -0.73, -0.748]) box(g, 0.004, 0.014, 0.01, sx * 0.016, 0.015, z, M.bore);
+    boreCap(g, 0.006, 0.015, -0.758);
+    // 枪托（整体轮廓，带拇指孔式握把和高贴腮）
+    side(g, [[-0.42, 0.0], [0.04, 0.0], [0.06, -0.016], [0.13, -0.016], [0.16, 0.026], [0.42, 0.03], [0.432, 0.024], [0.432, -0.1], [0.415, -0.106], [0.25, -0.072], [0.18, -0.072], [0.162, -0.152], [0.12, -0.152], [0.092, -0.062], [0.0, -0.062], [-0.4, -0.05], [-0.42, -0.035]], 0.056, M.od, { bevel: 0.008 });
+    side(g, [[0.43, 0.027], [0.448, 0.027], [0.448, -0.103], [0.43, -0.103]], 0.058, M.rubber, { bevel: 0.004 });
+    side(g, [[0.05, -0.062], [0.05, -0.088], [-0.02, -0.088], [-0.026, -0.064], [-0.02, -0.062], [-0.016, -0.083], [0.045, -0.083], [0.045, -0.062]], 0.012, M.metalDark, { bevel: 0.001 });
+    side(g, [[0.018, -0.06], [0.011, -0.076], [0.016, -0.08], [0.023, -0.064]], 0.006, M.steel, { bevel: 0.001 });
+    // 瞄准镜：镜筒、物镜/目镜钟形罩、调节塔、镜圈
+    tube(g, 0.0155, 0.3, 0, 0.085, -0.07, M.metalDark, 28);
+    tube(g, 0.027, 0.05, 0, 0.085, -0.245, M.metalDark, 28, 0.0155);
+    tube(g, 0.027, 0.045, 0, 0.085, -0.292, M.metalDark, 28);
+    tube(g, 0.0155, 0.03, 0, 0.085, 0.095, M.metalDark, 28, 0.021);
+    tube(g, 0.021, 0.05, 0, 0.085, 0.135, M.rubber, 28);
+    const lensF = new THREE.Mesh(new THREE.CircleGeometry(0.024, 28), M.scopeLens);
+    lensF.rotation.y = Math.PI;
+    lensF.position.set(0, 0.085, -0.3145);
+    g.add(lensF);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.022, 18), M.metal);
+    top.position.set(0, 0.109, -0.07);
+    g.add(top);
+    const sideT = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.02, 18), M.metal);
+    sideT.rotation.z = Math.PI / 2;
+    sideT.position.set(0.024, 0.085, -0.07);
+    g.add(sideT);
+    for (const z of [-0.14, 0.02]) {
+      ring(g, 0.017, 0.004, 0, 0.085, z, M.metal, 24);
+      box(g, 0.02, 0.04, 0.016, 0, 0.052, z, M.metal);
+    }
+    rail(g, 0.08, -0.16, 0.035, 0.02);
+    // 拉机柄（会动）
+    const bolt = new THREE.Group();
+    bolt.position.set(0.05, 0.02, 0.06);
+    tube(bolt, 0.0042, 0.045, -0.006, 0, 0, M.steel, 10).rotation.set(0, 0, Math.PI / 2);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 14, 10), M.metalDark);
+    knob.position.set(0.018, -0.006, 0);
+    bolt.add(knob);
+    g.add(bolt);
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.06, -0.06);
+    side(mag, [[0.034, 0.0], [-0.034, 0.0], [-0.038, -0.032], [0.038, -0.032]], 0.04, M.metalDark, { bevel: 0.002 });
+    g.add(mag);
+    // 折叠两脚架
+    for (const sx of [-1, 1]) tube(g, 0.004, 0.17, sx * 0.012, -0.058, -0.3, M.metalDark, 8);
+    box(g, 0.03, 0.012, 0.025, 0, -0.054, -0.39, M.metalDark);
+    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.76], grip: [0, -0.08, 0.105], fore: [0, -0.035, -0.27], mag, bolt };
   },
+
+  // 轻机枪：带孔散热罩、供弹盖、帆布弹袋
   lmg(g) {
-    box(g, 0.09, 0.1, 0.48, 0, -0.015, 0);
-    cyl(g, 0.022, 0.32, 0, 0.005, -0.4);
-    const mag = box(g, 0.1, 0.11, 0.13, 0, -0.12, -0.05, M.green);
-    box(g, 0.025, 0.012, 0.3, 0, 0.041, -0.02, M.black); // 顶部导轨（原来的提把会挡住视线，去掉了）
-    box(g, 0.012, 0.03, 0.1, 0.05, 0.0, -0.08, M.black); // 侧面提把，放到右边
-    box(g, 0.06, 0.12, 0.05, 0, -0.1, 0.12);
-    box(g, 0.07, 0.1, 0.2, 0, -0.03, 0.32, M.black);
-    // 高位觇孔照门 + 准星柱
-    box(g, 0.012, 0.04, 0.02, 0, 0.065, 0.1, M.black);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.003, 8, 20), M.black);
-    ring.position.set(0, 0.095, 0.1);
-    g.add(ring);
-    box(g, 0.006, 0.05, 0.01, 0, 0.07, -0.35, M.black);
-    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.57], adsZ: 0.42, grip: [0, -0.1, 0.125], fore: [0, -0.075, -0.2], mag };
+    side(g, [[0.2, 0.04], [-0.17, 0.04], [-0.18, 0.02], [-0.18, -0.062], [0.2, -0.062]], 0.07, M.metal);
+    side(g, [[0.13, 0.04], [0.13, 0.056], [-0.05, 0.056], [-0.09, 0.046], [-0.09, 0.04]], 0.068, M.metalDark); // 供弹盖
+    box(g, 0.004, 0.02, 0.08, 0.036, 0.0, 0.0, M.metalDark);
+    box(g, 0.012, 0.024, 0.09, 0.05, 0.002, -0.08, M.polymer); // 侧面提把
+    // 散热罩（一排排散热孔）+ 枪管 + 消焰器
+    tube(g, 0.026, 0.28, 0, 0.005, -0.32, M.metalDark, 18);
+    for (let i = 0; i < 7; i++) for (const a of [0.5, 1.6, 2.6, -0.5, -1.6, -2.6]) {
+      const h = new THREE.Mesh(new THREE.CircleGeometry(0.0045, 10), M.bore);
+      h.position.set(Math.sin(a) * 0.0262, 0.005 + Math.cos(a) * 0.0262, -0.2 - i * 0.036);
+      h.lookAt(h.position.x * 3, (h.position.y - 0.005) * 3 + 0.005, h.position.z);
+      g.add(h);
+    }
+    tube(g, 0.012, 0.1, 0, 0.005, -0.5);
+    tube(g, 0.0155, 0.045, 0, 0.005, -0.565, M.metalDark, 6);
+    boreCap(g, 0.009, 0.005, -0.588);
+    // 下护木 + 收起的两脚架
+    side(g, [[-0.08, -0.01], [-0.08, -0.062], [-0.31, -0.058], [-0.32, -0.03], [-0.32, -0.01]], 0.062, M.polymer, { bevel: 0.006 });
+    for (const sx of [-1, 1]) tube(g, 0.005, 0.2, sx * 0.016, -0.07, -0.42, M.metalDark, 8);
+    // 握把 + 扳机护圈
+    side(g, [[0.1, -0.06], [0.074, -0.06], [0.098, -0.172], [0.112, -0.186], [0.144, -0.18], [0.136, -0.15], [0.13, -0.062]], 0.034, M.polymer, { bevel: 0.006 });
+    side(g, [[0.074, -0.062], [0.074, -0.094], [0.005, -0.094], [0.0, -0.066], [0.006, -0.062], [0.01, -0.089], [0.069, -0.089], [0.069, -0.062]], 0.014, M.metalDark, { bevel: 0.001 });
+    side(g, [[0.046, -0.06], [0.038, -0.079], [0.043, -0.083], [0.051, -0.064]], 0.006, M.metalDark, { bevel: 0.001 });
+    // 枪托
+    side(g, [[0.2, 0.032], [0.4, 0.026], [0.412, 0.02], [0.412, -0.1], [0.395, -0.106], [0.3, -0.072], [0.2, -0.054]], 0.055, M.polymer, { bevel: 0.007 });
+    side(g, [[0.41, 0.022], [0.426, 0.022], [0.426, -0.102], [0.41, -0.102]], 0.057, M.rubber, { bevel: 0.004 });
+    // 高位觇孔照门 + 准星
+    box(g, 0.012, 0.04, 0.02, 0, 0.065, 0.1, M.metalDark);
+    ring(g, 0.012, 0.003, 0, 0.095, 0.1, M.metalDark, 24);
+    box(g, 0.022, 0.016, 0.02, 0, 0.038, -0.35, M.metalDark);
+    box(g, 0.005, 0.05, 0.008, 0, 0.07, -0.35, M.metalDark);
+    for (const sx of [-1, 1]) box(g, 0.003, 0.04, 0.012, sx * 0.011, 0.066, -0.35, M.metalDark);
+    // 帆布弹袋（会被换下来）+ 露在外面的弹链
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.12, -0.05);
+    side(mag, [[0.068, 0.052], [-0.068, 0.052], [-0.072, -0.04], [-0.062, -0.058], [0.062, -0.058], [0.072, -0.04]], 0.1, M.canvas, { bevel: 0.01 });
+    side(mag, [[0.07, 0.06], [-0.07, 0.06], [-0.072, 0.035], [0.072, 0.035]], 0.104, M.canvas, { bevel: 0.006 });
+    box(mag, 0.03, 0.02, 0.004, 0, 0.02, -0.075, M.rubber);
+    for (let i = 0; i < 5; i++) {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.05, 10), M.brass);
+      c.rotation.z = Math.PI / 2;
+      c.position.set(-0.03, 0.066 + i * 0.002, 0.03 - i * 0.012);
+      mag.add(c);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0045, 0.012, 10), M.metal);
+      tip.rotation.z = Math.PI / 2;
+      tip.position.set(-0.061, 0.066 + i * 0.002, 0.03 - i * 0.012);
+      mag.add(tip);
+    }
+    g.add(mag);
+    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.59], adsZ: 0.42, grip: [0, -0.1, 0.125], fore: [0, -0.075, -0.2], mag };
   },
+
+  // 手枪：聚合物枪身 + 钢制套筒，套筒后部防滑纹
   pistol(g) {
-    box(g, 0.042, 0.05, 0.2, 0, 0, -0.05);
-    const grip = box(g, 0.04, 0.11, 0.05, 0, -0.075, 0.03);
-    grip.rotation.x = 0.2;
-    const mag = box(g, 0.034, 0.03, 0.04, 0, -0.13, 0.045, M.black);
+    side(g, [[0.05, 0.03], [-0.145, 0.03], [-0.153, 0.021], [-0.153, -0.012], [0.05, -0.012]], 0.031, M.metal, { bevel: 0.003 });
+    for (let i = 0; i < 7; i++) for (const sx of [-1, 1]) box(g, 0.002, 0.028, 0.0025, sx * 0.0156, 0.009, 0.018 + i * 0.0045, M.metalDark);
+    box(g, 0.012, 0.002, 0.04, 0.006, 0.0305, -0.045, M.metalDark); // 抛壳口
+    box(g, 0.018, 0.001, 0.03, 0, 0.0308, -0.01, M.metalDark);
+    tube(g, 0.0072, 0.004, 0, 0.007, -0.153, M.steel, 14);
+    boreCap(g, 0.0048, 0.007, -0.155);
+    side(g, [[0.055, -0.012], [-0.15, -0.012], [-0.15, -0.032], [-0.04, -0.032], [0.05, -0.03]], 0.029, M.polymer, { bevel: 0.002 });
+    for (let z = -0.14; z < -0.08; z += 0.01) box(g, 0.026, 0.004, 0.005, 0, -0.035, z, M.polymer);
+    side(g, [[-0.033, -0.03], [-0.042, -0.06], [-0.035, -0.067], [0.012, -0.067], [0.012, -0.061], [-0.03, -0.061], [-0.036, -0.056], [-0.027, -0.03]], 0.02, M.polymer, { bevel: 0.0015 });
+    side(g, [[-0.004, -0.031], [-0.011, -0.05], [-0.006, -0.056], [0.001, -0.04]], 0.006, M.metalDark, { bevel: 0.001 });
+    side(g, [[0.01, -0.03], [0.07, -0.022], [0.075, -0.035], [0.058, -0.05], [0.08, -0.14], [0.072, -0.15], [0.035, -0.15], [0.03, -0.14], [0.012, -0.065], [0.002, -0.045]], 0.032, M.polymer, { bevel: 0.005 });
+    // 照门（两个柱）+ 准星
+    for (const sx of [-1, 1]) box(g, 0.0055, 0.009, 0.008, sx * 0.0065, 0.0335, 0.038, M.metalDark);
+    box(g, 0.022, 0.003, 0.008, 0, 0.031, 0.038, M.metalDark);
+    box(g, 0.0038, 0.008, 0.007, 0, 0.034, -0.14, M.metalDark);
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.13, 0.045);
     mag.rotation.x = 0.2;
-    box(g, 0.006, 0.012, 0.006, 0, 0.031, -0.14);
-    box(g, 0.006, 0.012, 0.006, -0.01, 0.031, 0.04);
-    box(g, 0.006, 0.012, 0.006, 0.01, 0.031, 0.04);
-    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.005, -0.16], rest: [0.15, -0.13, -0.36], grip: [0, -0.07, 0.035], fore: [-0.03, -0.09, 0.03], mag, pistol: true };
+    box(mag, 0.025, 0.11, 0.03, 0, 0.055, 0, M.metalDark);
+    side(mag, [[0.026, 0.0], [-0.026, 0.0], [-0.028, -0.012], [0.028, -0.012]], 0.034, M.polymer, { bevel: 0.002 });
+    g.add(mag);
+    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.007, -0.16], rest: [0.15, -0.13, -0.36], grip: [0, -0.07, 0.035], fore: [-0.03, -0.09, 0.03], mag, pistol: true };
   },
+
+  // 左轮：不锈钢枪身，带凹槽的转轮，木握把
   revolver(g) {
-    cyl(g, 0.016, 0.18, 0, 0.012, -0.16, M.steel);
-    const drum = cyl(g, 0.034, 0.06, 0, -0.002, -0.04, M.steel, 6);
-    box(g, 0.035, 0.05, 0.1, 0, 0.005, 0.0, M.steel);
-    const grip = box(g, 0.038, 0.11, 0.05, 0, -0.07, 0.05, M.wood);
-    grip.rotation.x = 0.3;
-    box(g, 0.006, 0.014, 0.008, 0, 0.034, -0.24, M.black);
-    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.012, -0.26], rest: [0.15, -0.13, -0.36], grip: [0, -0.065, 0.055], fore: [-0.03, -0.085, 0.05], drum, pistol: true };
+    tube(g, 0.011, 0.19, 0, 0.014, -0.165, M.steel, 20);
+    box(g, 0.009, 0.008, 0.19, 0, 0.026, -0.165, M.steel); // 顶部通风肋
+    box(g, 0.016, 0.016, 0.17, 0, 0.0, -0.155, M.steel);   // 退壳杆护罩
+    boreCap(g, 0.0062, 0.014, -0.26);
+    side(g, [[-0.244, 0.03], [-0.256, 0.03], [-0.256, 0.042], [-0.249, 0.042]], 0.0045, M.steel, { bevel: 0.0008 });
+    box(g, 0.0025, 0.004, 0.003, 0, 0.0408, -0.252, M.fiber);
+    side(g, [[0.04, 0.03], [-0.075, 0.03], [-0.075, -0.03], [-0.005, -0.035], [0.03, -0.03], [0.06, -0.005], [0.06, 0.015]], 0.034, M.steel, { bevel: 0.002 });
+    side(g, [[0.04, 0.02], [0.056, 0.046], [0.066, 0.046], [0.052, 0.015]], 0.008, M.metalDark, { bevel: 0.001 }); // 击锤
+    side(g, [[0.03, -0.03], [0.025, -0.06], [-0.022, -0.06], [-0.026, -0.033], [-0.02, -0.032], [-0.017, -0.055], [0.02, -0.055], [0.024, -0.03]], 0.012, M.steel, { bevel: 0.001 });
+    side(g, [[0.004, -0.032], [-0.003, -0.05], [0.002, -0.054], [0.009, -0.036]], 0.006, M.metalDark, { bevel: 0.001 });
+    for (const sx of [-1, 1]) box(g, 0.004, 0.006, 0.008, sx * 0.006, 0.035, 0.03, M.metalDark);
+    side(g, [[0.035, -0.025], [0.065, -0.01], [0.09, -0.13], [0.075, -0.142], [0.045, -0.142], [0.04, -0.12], [0.025, -0.04]], 0.04, M.wood, { bevel: 0.007 });
+    // 转轮：6 条凹槽 + 后面 6 个弹膛（能看到黄铜弹底）
+    const drum = new THREE.Group();
+    drum.position.set(0, -0.002, -0.04);
+    tube(drum, 0.032, 0.058, 0, 0, 0, M.steel, 30);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const f = box(drum, 0.007, 0.004, 0.04, Math.cos(a) * 0.0305, Math.sin(a) * 0.0305, -0.004, M.metalDark);
+      f.rotation.z = a + Math.PI / 2;
+      const b = Math.PI * 2 * i / 6;
+      const c = new THREE.Mesh(new THREE.CircleGeometry(0.0062, 14), M.brass);
+      c.position.set(Math.cos(b) * 0.02, Math.sin(b) * 0.02, 0.0295);
+      drum.add(c);
+    }
+    g.add(drum);
+    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.014, -0.262], rest: [0.15, -0.13, -0.36], grip: [0, -0.065, 0.055], fore: [-0.03, -0.085, 0.05], drum, pistol: true };
   },
 };
+
+// 把枪身上不会动的零件按材质合并成少数几个网格（几百个小零件 → 每把枪十来次绘制）
+function mergeStatic(g, keep) {
+  const byMat = new Map();
+  for (const c of [...g.children]) {
+    if (!c.isMesh || keep.has(c)) continue;
+    c.updateMatrix();
+    let geo = c.geometry.clone().applyMatrix4(c.matrix);
+    if (geo.index) geo = geo.toNonIndexed();
+    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+    if (!byMat.has(c.material)) byMat.set(c.material, []);
+    byMat.get(c.material).push(geo);
+    g.remove(c);
+    c.geometry.dispose();
+  }
+  for (const [mat, geos] of byMat) {
+    const merged = mergeGeometries(geos, false);
+    if (merged) g.add(new THREE.Mesh(merged, mat));
+  }
+}
 
 // ---------- 手 ----------
 // 握拳的手套：被握的柄沿局部 Y 轴穿过原点；手背朝 +X，手指从 -Z 绕过去，手腕在 +Z
@@ -234,14 +582,15 @@ export function buildFist(r = 0.016, { tilt = 0 } = {}) {
   thenar.scale.set(0.014, 0.022, 0.017);
   g.add(thenar);
   const thumbSeg = [0.034, 0.03].map((L, i) => {
-    const geo = new THREE.CapsuleGeometry(i ? 0.0088 : 0.0105, L, 4, 8);
+    const geo = new THREE.CapsuleGeometry(i ? 0.0082 : 0.0096, L, 4, 8);
     geo.translate(0, L / 2, 0);
     const m = new THREE.Mesh(geo, i ? HAND.skin : HAND.glove);
     m.userData.L = L;
     g.add(m);
     return m;
   });
-  const TF = [new THREE.Vector3(-0.016, 0.03, 0.036), new THREE.Vector3(-0.044, 0.034, 0.006), new THREE.Vector3(-0.036, 0.017, -0.026)];
+  // 握拳时拇指压在食指、中指第二节外侧，离柄要比手指外表面再远一个拇指半径，不然会穿进手指里
+  const TF = [new THREE.Vector3(-0.018, 0.032, 0.04), new THREE.Vector3(-0.06, 0.04, 0.014), new THREE.Vector3(-0.055, 0.025, -0.028)];
   const TO = [new THREE.Vector3(0.01, 0.028, 0.034), new THREE.Vector3(r + 0.012, 0.055, 0.022), new THREE.Vector3(r + 0.012, 0.082, 0.01)];
   TF[0].applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
   TO[0].applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
@@ -289,6 +638,7 @@ function placeFist(fist, pos, axis, wristDir) {
 export function buildGun(id, { hands = true } = {}) {
   const group = new THREE.Group();
   const spec = GUN_BUILDERS[id](group);
+  mergeStatic(group, new Set());
   const flash = muzzleFlash();
   flash.position.set(...spec.muzzle);
   group.add(flash);

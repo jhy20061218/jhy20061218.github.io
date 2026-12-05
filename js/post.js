@@ -58,8 +58,8 @@ const SSAO_FRAG = `
       vec3 v = viewPos(vUv + off) - P;
       float len = length(v);
       // 与尺度无关的遮挡：采样点相对法线的仰角越高、离得越近，遮挡越强
-      float occ = max(0.0, dot(v / max(len, 1e-4), N) - 0.06);
-      ao += occ * (1.0 - smoothstep(radius * 0.5, radius, len));
+      float occ = max(0.0, dot(v / max(len, 1e-4), N) - 0.15);
+      ao += occ * (1.0 - smoothstep(radius * 0.5, radius, len)) * smoothstep(0.0, 0.03 + 0.004 * -P.z, len);
     }
     ao = ao / float(SAMPLES) * intensity;
     float vis = clamp(1.0 - ao, 0.0, 1.0);
@@ -288,7 +288,7 @@ export class PostFX {
     this.dispose();
     this.samples = samples;
     const depthTexture = new THREE.DepthTexture(w, h);
-    depthTexture.type = THREE.UnsignedIntType;
+    depthTexture.type = THREE.FloatType; // 32 位浮点深度：远处地面不会因为精度不够出现条纹
     const scene = rt(w, h, { depthBuffer: true, depthTexture, samples });
     const hdr = rt(w, h, { depthBuffer: true, samples });
     const hw = Math.max(1, w >> 1);
