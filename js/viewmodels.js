@@ -2,7 +2,7 @@
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { buildHand } from './hand.js?v=18';
+import { buildHand } from './hand.js?v=19';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------- 材质 ----------
@@ -515,30 +515,6 @@ const HAND = {
   strap: new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.8 }),
 };
 
-// 沿 +Y 放样的椭圆管：prof(t) -> [y, 半宽 a(沿 X), 半厚 b(沿 Z)]，wr(t, 角度) 是额外的径向起伏（褶皱）
-function loftTube(rings, seg, prof, wr = null, uvScale = [1, 1]) {
-  const pos = [], uv = [], idx = [];
-  for (let i = 0; i <= rings; i++) {
-    const t = i / rings;
-    const [y, a, b] = prof(t);
-    for (let j = 0; j <= seg; j++) {
-      const th = (j / seg) * Math.PI * 2;
-      const k = 1 + (wr ? wr(t, th) : 0);
-      pos.push(Math.cos(th) * a * k, y, Math.sin(th) * b * k);
-      uv.push((j / seg) * uvScale[0], t * uvScale[1]);
-    }
-  }
-  for (let i = 0; i < rings; i++) for (let j = 0; j < seg; j++) {
-    const p = i * (seg + 1) + j, q = p + seg + 1;
-    idx.push(p, p + 1, q, p + 1, q + 1, q);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
-}
 const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 // 把拳头摆到某个位置：axis 是柄的方向（拇指那头），wristDir 是手腕大致朝向
@@ -614,48 +590,133 @@ export function buildGun(id, { hands = true } = {}) {
 
 // ---------- 前臂 ----------
 // 前臂不挂在武器上：每帧从手腕连到画面外的“手肘”点，这样不管武器怎么转，手和胳膊都是接上的。
-// 截面是椭圆（手腕处扁、宽方向和手掌一致），朝向跟着手腕骨骼转，不会出现圆管接扁手腕的接缝。
+// 前臂是沿一条曲线放样的椭圆管：先顺着手腕自己的朝向伸出去（和手掌的截面对齐，所以不会断开），
+// 再平滑地弯向手肘。截面宽方向跟着手掌，粗细跟着手的缩放（刀的模型放大了 1.2 倍）。
 const ELBOW_R = new THREE.Vector3(0.36, -0.5, 0.12);
 const ELBOW_L = new THREE.Vector3(-0.3, -0.55, 0.02);
-const CUFF_END = 0.075; // 手套护腕 + 袖口卷边占的长度（不随前臂长度拉伸）
+const SEG = 28;
+// 一个零件：沿曲线从 s0 到 s1（米，从手腕点算起），prof(u) -> [半宽, 半厚]，wr(u, 角度) 是褶皱
+function armPart(mat, rings, prof, wr = null, uvScale = [1, 1]) {
+  const n = (rings + 1) * (SEG + 1);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const uv = [], idx = [];
+  for (let i = 0; i <= rings; i++) for (let j = 0; j <= SEG; j++) uv.push((j / SEG) * uvScale[0], (i / rings) * uvScale[1]);
+  for (let i = 0; i < rings; i++) for (let j = 0; j < SEG; j++) {
+    const p = i * (SEG + 1) + j, q = p + SEG + 1;
+    idx.push(p, p + 1, q, p + 1, q + 1, q);
+  }
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.userData = { rings, prof, wr };
+  return mesh;
+}
 function forearmMesh() {
   const g = new THREE.Group();
-  // 手套护腕：从手腕里面一点开始，往后稍微张开
-  const glove = new THREE.Mesh(loftTube(8, 28, (t) => [-0.012 + t * 0.06, 0.0285 + 0.004 * t, 0.0205 + 0.0045 * t]), HAND.glove);
-  g.add(glove);
-  // 魔术贴腕带
-  const strap = new THREE.Mesh(loftTube(4, 28, (t) => [0.026 + t * 0.016, 0.0335, 0.0258], (t, th) => 0.04 * Math.sin(Math.PI * t)), HAND.strap);
-  g.add(strap);
-  // 卷起的袖口：一圈鼓起来的布
-  const roll = new THREE.Mesh(loftTube(10, 28, (t) => {
-    const bulge = Math.sin(Math.PI * t);
-    return [0.04 + t * 0.04, 0.035 + 0.009 * bulge + 0.003 * t, 0.029 + 0.008 * bulge + 0.003 * t];
-  }, (t, th) => 0.05 * Math.sin(th * 5 + 1.3) * Math.sin(Math.PI * t), [3, 0.4]), HAND.sleeve);
-  g.add(roll);
-  // 袖子：长度 1，每帧按手腕到手肘的距离缩放；越往手肘越粗越圆，带几道斜褶
-  const sleeve = new THREE.Mesh(loftTube(24, 28, (t) => [t, 0.039 + 0.016 * smooth01(t * 1.6), 0.033 + 0.02 * smooth01(t * 1.4)],
-    (t, th) => (0.045 * Math.sin(th * 3 + t * 9) + 0.03 * Math.sin(th * 7 - t * 15)) * smooth01(t * 6) * (1 - 0.6 * t), [3, 5]), HAND.sleeve);
-  sleeve.position.y = CUFF_END;
-  g.add(sleeve);
-  g.userData.sleeve = sleeve;
+  const parts = [
+    // 手套护腕：从手腕里面一点开始，往后稍微张开
+    { range: [-0.012, 0.048], mesh: armPart(HAND.glove, 8, (u) => [0.0285 + 0.004 * u, 0.0205 + 0.0045 * u]) },
+    // 魔术贴腕带
+    { range: [0.026, 0.042], mesh: armPart(HAND.strap, 4, () => [0.0335, 0.0258], (u) => 0.04 * Math.sin(Math.PI * u)) },
+    // 卷起的袖口
+    { range: [0.04, 0.08], mesh: armPart(HAND.sleeve, 10, (u) => {
+      const bulge = Math.sin(Math.PI * u);
+      return [0.035 + 0.009 * bulge + 0.003 * u, 0.029 + 0.008 * bulge + 0.003 * u];
+    }, (u, th) => 0.05 * Math.sin(th * 5 + 1.3) * Math.sin(Math.PI * u), [3, 0.4]) },
+    // 袖子：一直到手肘，越往后越粗越圆，带几道斜褶
+    { range: [0.075, null], mesh: armPart(HAND.sleeve, 30, (u) => [0.039 + 0.016 * smooth01(u * 1.6), 0.033 + 0.02 * smooth01(u * 1.4)],
+      (u, th) => (0.045 * Math.sin(th * 3 + u * 9) + 0.03 * Math.sin(th * 7 - u * 15)) * smooth01(u * 6) * (1 - 0.6 * u), [3, 5]) },
+  ];
+  for (const p of parts) g.add(p.mesh);
+  g.userData.parts = parts;
   g.visible = false;
   return g;
+}
+
+// 曲线：手腕点往手里退一点 -> 顺着手腕方向直伸 STRAIGHT -> 二次贝塞尔弯到手肘。
+// 沿曲线用平行移动的标架（截面不会自己拧起来）
+const CURVE_N = 40;
+function makeCurve() {
+  const P = [], X = [], Z = [], S = new Float32Array(CURVE_N + 1);
+  for (let i = 0; i <= CURVE_N; i++) { P.push(new THREE.Vector3()); X.push(new THREE.Vector3()); Z.push(new THREE.Vector3()); }
+  return { P, X, Z, S, len: 0 };
+}
+const _A = new THREE.Vector3(), _C = new THREE.Vector3(), _T = new THREE.Vector3(), _T2 = new THREE.Vector3();
+function buildCurve(c, w, t0, x0, elbow, sc) {
+  const back = 0.02 * sc, straight = 0.05 * sc;
+  _A.copy(w).addScaledVector(t0, straight);
+  const span = _A.distanceTo(elbow);
+  _C.copy(_A).addScaledVector(t0, Math.min(0.25, span * 0.45));
+  const NS = 6; // 直的部分用几个点
+  for (let i = 0; i <= CURVE_N; i++) {
+    if (i <= NS) c.P[i].copy(w).addScaledVector(t0, -back + ((back + straight) * i) / NS);
+    else {
+      const u = (i - NS) / (CURVE_N - NS), v = 1 - u;
+      c.P[i].set(0, 0, 0).addScaledVector(_A, v * v).addScaledVector(_C, 2 * u * v).addScaledVector(elbow, u * u);
+    }
+  }
+  c.S[0] = -back;
+  for (let i = 1; i <= CURVE_N; i++) c.S[i] = c.S[i - 1] + c.P[i].distanceTo(c.P[i - 1]);
+  c.len = c.S[CURVE_N];
+  for (let i = 0; i <= CURVE_N; i++) {
+    if (i === 0) _T.copy(t0);
+    else if (i === CURVE_N) _T.subVectors(c.P[i], c.P[i - 1]).normalize();
+    else _T.subVectors(c.P[i + 1], c.P[i - 1]).normalize();
+    const prev = i === 0 ? x0 : c.X[i - 1];
+    c.X[i].copy(prev).addScaledVector(_T, -prev.dot(_T));
+    if (c.X[i].lengthSq() < 1e-8) c.X[i].set(1, 0, 0).addScaledVector(_T, -_T.x);
+    c.X[i].normalize();
+    c.Z[i].crossVectors(c.X[i], _T);
+  }
+}
+const _ep = new THREE.Vector3(), _ex = new THREE.Vector3(), _ez = new THREE.Vector3();
+function evalCurve(c, s) {
+  let i = 0;
+  while (i < CURVE_N - 1 && c.S[i + 1] < s) i++;
+  const k = THREE.MathUtils.clamp((s - c.S[i]) / Math.max(1e-6, c.S[i + 1] - c.S[i]), 0, 1);
+  _ep.lerpVectors(c.P[i], c.P[i + 1], k);
+  _ex.lerpVectors(c.X[i], c.X[i + 1], k);
+  _ez.lerpVectors(c.Z[i], c.Z[i + 1], k);
+}
+function loftPart(part, c, sc) {
+  const { mesh, range } = part;
+  const { rings, prof, wr } = mesh.userData;
+  const s0 = range[0] * sc, s1 = range[1] === null ? c.len : range[1] * sc;
+  const pos = mesh.geometry.attributes.position.array;
+  let o = 0;
+  for (let i = 0; i <= rings; i++) {
+    const u = i / rings;
+    evalCurve(c, s0 + (s1 - s0) * u);
+    const [a, b] = prof(u);
+    for (let j = 0; j <= SEG; j++) {
+      const th = (j / SEG) * Math.PI * 2;
+      const k = (1 + (wr ? wr(u, th) : 0)) * sc;
+      const ca = Math.cos(th) * a * k, sb = Math.sin(th) * b * k;
+      pos[o++] = _ep.x + _ex.x * ca + _ez.x * sb;
+      pos[o++] = _ep.y + _ex.y * ca + _ez.y * sb;
+      pos[o++] = _ep.z + _ex.z * ca + _ez.z * sb;
+    }
+  }
+  mesh.geometry.attributes.position.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
 }
 
 export function createArms(scene) {
   const R = forearmMesh();
   const L = forearmMesh();
   scene.add(R, L);
+  const curves = new Map([[R, makeCurve()], [L, makeCurve()]]);
   const w = new THREE.Vector3();
-  const dir = new THREE.Vector3();
   const q = new THREE.Quaternion();
   const ext = new THREE.Vector3();
   const BIAS = new THREE.Vector3(0.35, -0.55, 0.3);
   const n = new THREE.Vector3();
   const e = new THREE.Vector3();
-  const bx = new THREE.Vector3();
-  const bz = new THREE.Vector3();
-  const m = new THREE.Matrix4();
+  const t0 = new THREE.Vector3();
+  const x0 = new THREE.Vector3();
+  const sv = new THREE.Vector3();
   function set(arm, hand, elbow, follow) {
     if (!hand || !hand.visible || !hand.userData.bones) { arm.visible = false; return; }
     hand.userData.wrist.getWorldPosition(w);
@@ -670,21 +731,15 @@ export function createArms(scene) {
       e.copy(ext).multiplyScalar(0.7).add(w);
       elbow = e.lerp(elbow, 1 - follow);
     }
-    dir.subVectors(elbow, w);
-    const len = dir.length();
-    dir.normalize();
-    // 椭圆的宽方向 = 手腕骨骼的 X（手掌宽度方向），投影到垂直于前臂的平面上
-    hand.userData.bones.get('wrist').getWorldQuaternion(q);
-    bx.set(1, 0, 0).applyQuaternion(q);
-    bx.addScaledVector(dir, -bx.dot(dir));
-    if (bx.lengthSq() < 1e-6) bx.set(1, 0, 0).addScaledVector(dir, -dir.x);
-    bx.normalize();
-    bz.crossVectors(bx, dir);
-    m.makeBasis(bx, dir, bz);
+    // 手腕骨骼的 +Z 是前臂方向，X 是手掌宽度方向（用矩阵算，左手的镜像也对）
+    const bm = hand.userData.bones.get('wrist').matrixWorld;
+    t0.set(0, 0, 1).transformDirection(bm);
+    x0.set(1, 0, 0).transformDirection(bm);
+    const sc = Math.abs(hand.getWorldScale(sv).x);
+    const c = curves.get(arm);
+    buildCurve(c, w, t0, x0, elbow, sc);
+    for (const p of arm.userData.parts) loftPart(p, c, sc);
     arm.visible = true;
-    arm.position.copy(w);
-    arm.quaternion.setFromRotationMatrix(m);
-    arm.userData.sleeve.scale.y = Math.max(0.05, len - CUFF_END);
   }
   return function update(vm) {
     if (!vm || !vm.group.visible) { R.visible = L.visible = false; return; }
@@ -908,7 +963,7 @@ function loadExternalKnife(type, ss, vm) {
 // 每种刀的握持姿势（mount 的旋转，'YXZ'）和腰间位置。手和刀一起转，前臂自动接到画面外
 // flip：反手握（刀身从小指那头伸出来）
 // 正手：blade 是刀尖方向，arm 是手腕到手肘的方向（都在武器局部空间），据此算出整只手的朝向
-const FWD = { blade: [-0.3, 0.62, -0.72], arm: [0.3, -0.5, 0.8], rest: [0.2, -0.17, -0.38] };
+const FWD = { blade: [-0.3, 0.62, -0.72], arm: [1, -0.3, 0.2], rest: [0.2, -0.17, -0.38] };
 export const KNIFE_POSE = {
   forward: { ...FWD },
   reverse: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
