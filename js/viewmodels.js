@@ -2,7 +2,7 @@
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { buildHand } from './hand.js?v=19';
+import { buildHand } from './hand.js?v=20';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------- 材质 ----------
@@ -648,7 +648,7 @@ function buildCurve(c, w, t0, x0, elbow, sc) {
   const back = 0.02 * sc, straight = 0.05 * sc;
   _A.copy(w).addScaledVector(t0, straight);
   const span = _A.distanceTo(elbow);
-  _C.copy(_A).addScaledVector(t0, Math.min(0.25, span * 0.45));
+  _C.copy(_A).addScaledVector(t0, Math.min(0.15, span * 0.35));
   const NS = 6; // 直的部分用几个点
   for (let i = 0; i <= CURVE_N; i++) {
     if (i <= NS) c.P[i].copy(w).addScaledVector(t0, -back + ((back + straight) * i) / NS);
@@ -963,7 +963,9 @@ function loadExternalKnife(type, ss, vm) {
 // 每种刀的握持姿势（mount 的旋转，'YXZ'）和腰间位置。手和刀一起转，前臂自动接到画面外
 // flip：反手握（刀身从小指那头伸出来）
 // 正手：blade 是刀尖方向，arm 是手腕到手肘的方向（都在武器局部空间），据此算出整只手的朝向
-const FWD = { blade: [-0.3, 0.62, -0.72], arm: [1, -0.3, 0.2], rest: [0.2, -0.17, -0.38] };
+// 正手：刀尖朝上略往前、往左；手背朝右（看得到指关节和拇指，手指在刀柄另一侧绕过去），
+// 手腕朝向手肘（右下后方）。刀尖前倾约 20°，手腕需要弯约 40°，前臂曲线会把这个弯画出来
+const FWD = { blade: [-0.27, 0.91, -0.32], arm: [0.11, -0.43, 0.43], rest: [0.2, -0.21, -0.38] };
 export const KNIFE_POSE = {
   forward: { ...FWD },
   reverse: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
