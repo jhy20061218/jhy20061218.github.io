@@ -41,8 +41,9 @@ const SSAO_FRAG = `
     if (d >= 1.0) { gl_FragColor = vec4(1.0); return; }
     vec3 P = viewPos(vUv);
     // 用左右/上下两侧里深度更接近的一侧算法线，边缘不会出黑框
-    vec3 pr = viewPos(vUv + vec2(texel.x, 0.0)); vec3 pl = viewPos(vUv - vec2(texel.x, 0.0));
-    vec3 pu = viewPos(vUv + vec2(0.0, texel.y)); vec3 pd = viewPos(vUv - vec2(0.0, texel.y));
+    // 取隔两个像素的点：远处地面上相邻像素的深度差很小，量化误差会让法线一行一行地抖，算出横条纹
+    vec3 pr = viewPos(vUv + vec2(2.0 * texel.x, 0.0)); vec3 pl = viewPos(vUv - vec2(2.0 * texel.x, 0.0));
+    vec3 pu = viewPos(vUv + vec2(0.0, 2.0 * texel.y)); vec3 pd = viewPos(vUv - vec2(0.0, 2.0 * texel.y));
     vec3 dx = abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
     vec3 dy = abs(pu.z - P.z) < abs(P.z - pd.z) ? pu - P : P - pd;
     vec3 N = normalize(cross(dx, dy));
@@ -58,7 +59,8 @@ const SSAO_FRAG = `
       vec3 v = viewPos(vUv + off) - P;
       float len = length(v);
       // 与尺度无关的遮挡：采样点相对法线的仰角越高、离得越近，遮挡越强
-      float occ = max(0.0, dot(v / max(len, 1e-4), N) - 0.15);
+      // 阈值随距离变大：平地上因为深度精度产生的微小起伏不算遮挡
+      float occ = max(0.0, dot(v / max(len, 1e-4), N) - (0.15 + 0.012 * -P.z));
       ao += occ * (1.0 - smoothstep(radius * 0.5, radius, len)) * smoothstep(0.0, 0.03 + 0.004 * -P.z, len);
     }
     ao = ao / float(SAMPLES) * intensity;

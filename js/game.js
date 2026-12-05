@@ -1,11 +1,11 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=17';
-import * as sfx from './audio.js?v=17';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=17';
-import { Character } from './character.js?v=17';
-import { PostFX } from './post.js?v=17';
-import { buildProp, PROP_KINDS } from './props.js?v=17';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=17';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=18';
+import * as sfx from './audio.js?v=18';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=18';
+import { Character } from './character.js?v=18';
+import { PostFX } from './post.js?v=18';
+import { buildProp, PROP_KINDS } from './props.js?v=18';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=18';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -26,11 +26,12 @@ const QUIET = 3.0; // 按住 Shift 静步：慢、没有脚步声
 const STEP_SPEED = 4.0; // 水平速度超过这个才会发出脚步声
 const STEP_LEN = 2.1; // 每走多少米响一步
 const STEP_RANGE = 38; // 脚步声能传多远（米）
-// 移动手感（类似 CS 的地面摩擦 + 加速度模型）：
-// 松开按键靠摩擦慢慢停（约 0.5 秒），按反方向键可以快速急停（约 0.1 秒）
-const GROUND_ACCEL = 6.5; // 加速度 = 它 × 目标速度（每秒）
-const FRICTION = 4.0;
-const STOP_SPEED = 2.0; // 低于这个速度时按固定减速度刹停，避免无限滑行
+// 移动手感（CS 的地面摩擦 + 加速度模型，参数比 CS:GO 更干脆，接近 Valorant）：
+//   CS:GO：friction 5.2 / accelerate 5.5 / stopspeed 80u（≈2 m/s），松手约 0.4 秒停、滑 0.9 米
+//   这里：松手约 0.27 秒停、滑 0.7 米；按反方向键急停约 0.08 秒；起步约 0.2 秒到全速
+const GROUND_ACCEL = 8.5; // 加速度 = 它 × 目标速度（每秒）
+const FRICTION = 6.5;
+const STOP_SPEED = 2.8; // 低于这个速度时按固定减速度刹停，避免无限滑行
 const AIR_ACCEL = 4; // 空中加速度（A/D + 甩鼠标可以空中转向）
 const AIR_WISH_CAP = 1.2;
 const AIR_TURN = 2.6; // 空中按住方向键时，速度方向向按键方向转动的角速度（弧度/秒）

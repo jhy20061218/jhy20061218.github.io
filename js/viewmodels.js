@@ -2,7 +2,7 @@
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { buildHand } from './hand.js?v=17';
+import { buildHand } from './hand.js?v=18';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------- 材质 ----------
@@ -231,7 +231,7 @@ const GUN_BUILDERS = {
     const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0016, 12), M.red);
     dot.position.set(0, 0.083, -0.08);
     g.add(dot);
-    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.007, -0.53], grip: [0, -0.085, 0.085], fore: [0, -0.03, -0.25], mag };
+    return { sight: [0, 0.083, -0.06], muzzle: [0, 0.007, -0.53], grip: [0, -0.109, 0.066], gr: [0.017, 0.026], fore: [0, 0.004, -0.33], lr: 0.03, mag };
   },
 
   // 冲锋枪：紧凑的聚合物冲锋枪，弧形弹匣，觇孔照门
@@ -268,7 +268,7 @@ const GUN_BUILDERS = {
     side(mag, curvedMag(0.07, -0.1, 0.042, 0.035), 0.028, M.metal, { bevel: 0.002 });
     side(mag, [[0.024, -0.1], [-0.026, -0.1], [-0.027, -0.11], [0.025, -0.11]].map(([z, y]) => [z - 0.035, y]), 0.032, M.polymer, { bevel: 0.002 });
     g.add(mag);
-    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.012, -0.315], grip: [0, -0.08, 0.065], fore: [0, -0.035, -0.15], mag };
+    return { sight: [0, 0.055, -0.03], muzzle: [0, 0.012, -0.315], grip: [0, -0.104, 0.058], gr: [0.017, 0.026], fore: [0.004, -0.017, -0.2], lr: 0.027, mag };
   },
 
   // 泵动霰弹枪：木质枪托和护木，鬼环照门
@@ -298,7 +298,7 @@ const GUN_BUILDERS = {
     ring(g, 0.011, 0.0025, 0, 0.072, -0.02, M.metalDark, 24);
     box(g, 0.005, 0.045, 0.01, 0, 0.046, -0.57, M.metalDark);
     box(g, 0.0035, 0.0035, 0.009, 0, 0.0705, -0.57, M.fiber);
-    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.61], adsZ: 0.5, grip: [0, -0.08, 0.105], fore: [0, -0.06, -0.3], pump, shells: true };
+    return { sight: [0, 0.072, -0.02], muzzle: [0, 0.008, -0.61], adsZ: 0.5, grip: [0, -0.104, 0.117], gr: [0.022, 0.033], fore: [0, -0.024, -0.3], lr: 0.025, pump, shells: true };
   },
 
   // 栓动狙击枪：绿色聚合物枪托，长瞄准镜，枪口制退器
@@ -352,7 +352,7 @@ const GUN_BUILDERS = {
     // 折叠两脚架
     for (const sx of [-1, 1]) tube(g, 0.004, 0.17, sx * 0.012, -0.058, -0.3, M.metalDark, 8);
     box(g, 0.03, 0.012, 0.025, 0, -0.054, -0.39, M.metalDark);
-    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.76], grip: [0, -0.08, 0.105], fore: [0, -0.035, -0.27], mag, bolt };
+    return { sight: [0, 0.085, -0.06], muzzle: [0, 0.015, -0.76], grip: [0, -0.104, 0.13], gr: [0.029, 0.044], fore: [0.004, -0.038, -0.33], lr: 0.03, mag, bolt };
   },
 
   // 轻机枪：带孔散热罩、供弹盖、帆布弹袋
@@ -405,7 +405,7 @@ const GUN_BUILDERS = {
       mag.add(tip);
     }
     g.add(mag);
-    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.59], adsZ: 0.42, grip: [0, -0.1, 0.125], fore: [0, -0.075, -0.2], mag };
+    return { sight: [0, 0.095, 0.1], muzzle: [0, 0.005, -0.59], adsZ: 0.42, grip: [0, -0.124, 0.113], gr: [0.018, 0.029], fore: [0.004, -0.042, -0.26], lr: 0.033, mag };
   },
 
   // 手枪：聚合物枪身 + 钢制套筒，套筒后部防滑纹
@@ -431,7 +431,7 @@ const GUN_BUILDERS = {
     box(mag, 0.025, 0.11, 0.03, 0, 0.055, 0, M.metalDark);
     side(mag, [[0.026, 0.0], [-0.026, 0.0], [-0.028, -0.012], [0.028, -0.012]], 0.034, M.polymer, { bevel: 0.002 });
     g.add(mag);
-    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.007, -0.16], rest: [0.15, -0.13, -0.36], grip: [0, -0.07, 0.035], fore: [-0.03, -0.09, 0.03], mag, pistol: true };
+    return { sight: [0, 0.033, -0.04], muzzle: [0, 0.007, -0.16], rest: [0.12, -0.1, -0.4], grip: [0, -0.094, 0.033], gr: [0.017, 0.029], fore: [0.014, -0.083, 0.025], mag, pistol: true };
   },
 
   // 左轮：不锈钢枪身，带凹槽的转轮，木握把
@@ -462,7 +462,7 @@ const GUN_BUILDERS = {
       drum.add(c);
     }
     g.add(drum);
-    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.014, -0.262], rest: [0.15, -0.13, -0.36], grip: [0, -0.065, 0.055], fore: [-0.03, -0.085, 0.05], drum, pistol: true };
+    return { sight: [0, 0.036, -0.04], muzzle: [0, 0.014, -0.262], rest: [0.12, -0.1, -0.4], grip: [0, -0.089, 0.053], gr: [0.021, 0.029], fore: [0.014, -0.078, 0.045], drum, pistol: true };
   },
 };
 
@@ -487,11 +487,59 @@ function mergeStatic(g, keep) {
 }
 
 // ---------- 手 ----------
-// 手是真实的蒙皮手模型（见 hand.js），这里只剩前臂用的材质
+// 手是真实的蒙皮手模型（见 hand.js，半指皮手套），这里是前臂：手套护腕 + 卷起的袖口 + 有褶皱的布袖子
+// 迷彩布纹：底色 + 细斜纹 + 不规则色块
+const clothMap = canvasTexture(256, (g, s) => {
+  g.fillStyle = '#5b6148';
+  g.fillRect(0, 0, s, s);
+  const blobs = ['#4a5039', '#6e6a50', '#3f4433', '#7a7458'];
+  for (let i = 0; i < 70; i++) {
+    g.fillStyle = blobs[i % blobs.length];
+    g.globalAlpha = 0.55;
+    g.beginPath();
+    const x = Math.random() * s, y = Math.random() * s, r = 8 + Math.random() * 22;
+    for (let k = 0; k <= 12; k++) {
+      const t = (k / 12) * Math.PI * 2, rr = r * (0.6 + Math.random() * 0.6);
+      g.lineTo(x + Math.cos(t) * rr * 1.6, y + Math.sin(t) * rr);
+    }
+    g.fill();
+  }
+  g.globalAlpha = 0.12;
+  g.strokeStyle = '#000';
+  for (let i = -s; i < s; i += 3) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + s, s); g.stroke(); }
+  g.globalAlpha = 1;
+});
 const HAND = {
-  sleeve: new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.95 }),
-  cuff: new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 }),
+  sleeve: new THREE.MeshStandardMaterial({ color: 0xffffff, map: clothMap, roughness: 0.95 }),
+  glove: new THREE.MeshStandardMaterial({ color: 0x4a3e33, roughness: 0.62 }),
+  strap: new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.8 }),
 };
+
+// 沿 +Y 放样的椭圆管：prof(t) -> [y, 半宽 a(沿 X), 半厚 b(沿 Z)]，wr(t, 角度) 是额外的径向起伏（褶皱）
+function loftTube(rings, seg, prof, wr = null, uvScale = [1, 1]) {
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    const [y, a, b] = prof(t);
+    for (let j = 0; j <= seg; j++) {
+      const th = (j / seg) * Math.PI * 2;
+      const k = 1 + (wr ? wr(t, th) : 0);
+      pos.push(Math.cos(th) * a * k, y, Math.sin(th) * b * k);
+      uv.push((j / seg) * uvScale[0], t * uvScale[1]);
+    }
+  }
+  for (let i = 0; i < rings; i++) for (let j = 0; j < seg; j++) {
+    const p = i * (seg + 1) + j, q = p + seg + 1;
+    idx.push(p, p + 1, q, p + 1, q + 1, q);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 // 把拳头摆到某个位置：axis 是柄的方向（拇指那头），wristDir 是手腕大致朝向
 const _m = new THREE.Matrix4();
@@ -545,15 +593,17 @@ export function buildGun(id, { hands = true } = {}) {
     vm.shell = shell;
   }
   if (hands) {
-    const r = buildHand(0.017);
-    placeFist(r, spec.grip, [0, 1, spec.pistol ? -0.25 : -0.2], [0.3, -0.4, 1]);
+    // 右手：握把截面是扁长的椭圆（gr = [左右半宽, 前后半长]，用射线量出来的），手背朝右贴着握把右侧，手指绕过前面
+    const [gx, gz] = spec.gr || [0.017, 0.017];
+    const r = buildHand(gx + 0.001, { rz: gz + 0.001 });
+    placeFist(r, spec.grip, [0, 1, spec.pistol ? -0.25 : -0.2], [0, -0.4, 1]);
     group.add(r);
     // 左手是镜像的右手，拇指那头在 -Y，所以柄的方向反过来传
-    // 手枪：左手手心贴在握把左侧，手指包住右手手指的外面（所以握的半径要大一圈）
-    const l = buildHand(spec.pistol ? 0.03 : 0.017, { left: true, tilt: spec.pistol ? 0 : 0.55 });
-    if (spec.pistol) placeFist(l, spec.fore, [0.15, -1, 0.3], [-0.7, -0.6, 0.7]);
-    // 步枪类：手心朝上托住护木，护木斜着穿过手心（tilt），手腕顺着前臂往左后方，拇指在左侧朝前
-    else placeByBack(l, spec.fore, [0, 0, 1], [-0.3, -1, 0]);
+    // 手枪：手背朝左，手心贴在握把左侧，手指绕到前面包住右手手指（握的圆心在握把右前方，半径大一圈），拇指沿枪身左侧朝前
+    // 步枪类：按实测的护木粗细（spec.lr）握住，手背朝下，拇指在左侧朝前，手指从右侧绕上来；护木斜穿手心（tilt）让手腕顺着前臂
+    const l = buildHand(spec.pistol ? 0.036 : spec.lr || 0.03, { left: true, tilt: spec.pistol ? 0.3 : 0.55 });
+    if (spec.pistol) placeByBack(l, spec.fore, [0, -1, 0.25], [-1, -0.2, 0.3]);
+    else placeByBack(l, spec.fore, [0, 0, 1], [0.3, -1, 0]);
     group.add(l);
     vm.handR = r;
     vm.handL = l;
@@ -563,21 +613,30 @@ export function buildGun(id, { hands = true } = {}) {
 }
 
 // ---------- 前臂 ----------
-// 前臂不挂在武器上：每帧从手腕连到画面外的“手肘”点，这样不管武器怎么转，手和胳膊都是接上的
+// 前臂不挂在武器上：每帧从手腕连到画面外的“手肘”点，这样不管武器怎么转，手和胳膊都是接上的。
+// 截面是椭圆（手腕处扁、宽方向和手掌一致），朝向跟着手腕骨骼转，不会出现圆管接扁手腕的接缝。
 const ELBOW_R = new THREE.Vector3(0.36, -0.5, 0.12);
 const ELBOW_L = new THREE.Vector3(-0.3, -0.55, 0.02);
+const CUFF_END = 0.075; // 手套护腕 + 袖口卷边占的长度（不随前臂长度拉伸）
 function forearmMesh() {
   const g = new THREE.Group();
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.046, 1, 16, 1, true), HAND.sleeve);
-  sleeve.geometry.translate(0, 0.5, 0);
-  sleeve.position.y = 0.035;
-  g.add(sleeve);
-  const glove = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.06, 14), HAND.cuff);
-  glove.position.y = 0.02;
+  // 手套护腕：从手腕里面一点开始，往后稍微张开
+  const glove = new THREE.Mesh(loftTube(8, 28, (t) => [-0.012 + t * 0.06, 0.0285 + 0.004 * t, 0.0205 + 0.0045 * t]), HAND.glove);
   g.add(glove);
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.018, 14), HAND.sleeve);
-  band.position.y = 0.045;
-  g.add(band);
+  // 魔术贴腕带
+  const strap = new THREE.Mesh(loftTube(4, 28, (t) => [0.026 + t * 0.016, 0.0335, 0.0258], (t, th) => 0.04 * Math.sin(Math.PI * t)), HAND.strap);
+  g.add(strap);
+  // 卷起的袖口：一圈鼓起来的布
+  const roll = new THREE.Mesh(loftTube(10, 28, (t) => {
+    const bulge = Math.sin(Math.PI * t);
+    return [0.04 + t * 0.04, 0.035 + 0.009 * bulge + 0.003 * t, 0.029 + 0.008 * bulge + 0.003 * t];
+  }, (t, th) => 0.05 * Math.sin(th * 5 + 1.3) * Math.sin(Math.PI * t), [3, 0.4]), HAND.sleeve);
+  g.add(roll);
+  // 袖子：长度 1，每帧按手腕到手肘的距离缩放；越往手肘越粗越圆，带几道斜褶
+  const sleeve = new THREE.Mesh(loftTube(24, 28, (t) => [t, 0.039 + 0.016 * smooth01(t * 1.6), 0.033 + 0.02 * smooth01(t * 1.4)],
+    (t, th) => (0.045 * Math.sin(th * 3 + t * 9) + 0.03 * Math.sin(th * 7 - t * 15)) * smooth01(t * 6) * (1 - 0.6 * t), [3, 5]), HAND.sleeve);
+  sleeve.position.y = CUFF_END;
+  g.add(sleeve);
   g.userData.sleeve = sleeve;
   g.visible = false;
   return g;
@@ -589,14 +648,16 @@ export function createArms(scene) {
   scene.add(R, L);
   const w = new THREE.Vector3();
   const dir = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion();
   const ext = new THREE.Vector3();
   const BIAS = new THREE.Vector3(0.35, -0.55, 0.3);
   const n = new THREE.Vector3();
   const e = new THREE.Vector3();
+  const bx = new THREE.Vector3();
+  const bz = new THREE.Vector3();
+  const m = new THREE.Matrix4();
   function set(arm, hand, elbow, follow) {
-    if (!hand || !hand.visible) { arm.visible = false; return; }
+    if (!hand || !hand.visible || !hand.userData.bones) { arm.visible = false; return; }
     hand.userData.wrist.getWorldPosition(w);
     if (follow > 0) {
       // 刀检视/转刀时：前臂顺着手腕方向伸出去（略往右下），并且始终在手背这一侧，
@@ -612,10 +673,18 @@ export function createArms(scene) {
     dir.subVectors(elbow, w);
     const len = dir.length();
     dir.normalize();
+    // 椭圆的宽方向 = 手腕骨骼的 X（手掌宽度方向），投影到垂直于前臂的平面上
+    hand.userData.bones.get('wrist').getWorldQuaternion(q);
+    bx.set(1, 0, 0).applyQuaternion(q);
+    bx.addScaledVector(dir, -bx.dot(dir));
+    if (bx.lengthSq() < 1e-6) bx.set(1, 0, 0).addScaledVector(dir, -dir.x);
+    bx.normalize();
+    bz.crossVectors(bx, dir);
+    m.makeBasis(bx, dir, bz);
     arm.visible = true;
     arm.position.copy(w);
-    arm.quaternion.setFromUnitVectors(up, dir);
-    arm.userData.sleeve.scale.y = len;
+    arm.quaternion.setFromRotationMatrix(m);
+    arm.userData.sleeve.scale.y = Math.max(0.05, len - CUFF_END);
   }
   return function update(vm) {
     if (!vm || !vm.group.visible) { R.visible = L.visible = false; return; }
