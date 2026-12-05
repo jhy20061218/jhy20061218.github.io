@@ -1,9 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=13';
-import * as sfx from './audio.js?v=13';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=13';
-import { Character } from './character.js?v=13';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=13';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=14';
+import * as sfx from './audio.js?v=14';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=14';
+import { Character } from './character.js?v=14';
+import { PostFX } from './post.js?v=14';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=14';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -63,7 +64,7 @@ try {
   const noop = () => {};
   renderer = {
     domElement: canvas, shadowMap: {}, capabilities: { getMaxAnisotropy: () => 1 },
-    setPixelRatio: noop, setSize: noop, clear: noop, clearDepth: noop, render: noop,
+    setPixelRatio: noop, setSize: noop, clear: noop, clearDepth: noop, render: noop, setRenderTarget: noop,
   };
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -84,39 +85,59 @@ scene.fog = new THREE.Fog(HORIZON, 55, 150);
 const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
-// 渐变天空球
-function makeSky(radius) {
+// 渐变天空球（带云和太阳光晕）
+const SUN_DIR = new THREE.Vector3(28, 50, 18).normalize();
+function makeSky(radius, withClouds = true) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      top: { value: new THREE.Color(0x3f7fd0) },
+      top: { value: new THREE.Color(0x2d6cc4) },
       horizon: { value: new THREE.Color(HORIZON) },
       bottom: { value: new THREE.Color(0x8a9199) },
-      sunDir: { value: new THREE.Vector3(28, 50, 18).normalize() },
+      sunDir: { value: SUN_DIR },
+      clouds: { value: withClouds ? 1 : 0 },
+      sunK: { value: withClouds ? 1 : 0.12 },
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform float clouds; uniform float sunK; varying vec3 vDir;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + 11.7; a *= 0.5; } return v; }
       void main(){
-        float h = vDir.y;
-        vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, bottom, pow(-h, 0.4));
-        float s = max(dot(normalize(vDir), sunDir), 0.0);
-        c += vec3(1.0, 0.92, 0.75) * (pow(s, 600.0) * 4.0 + pow(s, 12.0) * 0.18);
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.5)) : mix(horizon, bottom, pow(-h, 0.4));
+        float s = max(dot(d, sunDir), 0.0);
+        // 地平线附近一圈暖色的大气散射
+        c += vec3(1.0, 0.78, 0.55) * pow(1.0 - abs(h), 6.0) * (0.12 + 0.25 * pow(s, 3.0));
+        // 云：投到一个高空平面上的分形噪声
+        if (clouds > 0.5 && h > 0.0) {
+          vec2 uv = d.xz / (h + 0.12) * 1.6;
+          float n = fbm(uv + vec2(3.0, 1.0));
+          float cov = smoothstep(0.48, 0.78, n) * smoothstep(0.0, 0.18, h);
+          float lit = 0.75 + 0.5 * pow(s, 4.0);
+          vec3 cc = mix(vec3(0.78, 0.82, 0.9), vec3(1.15, 1.08, 1.0), smoothstep(0.5, 0.85, n)) * lit;
+          c = mix(c, cc, cov * 0.85);
+        }
+        // 太阳本体 + 光晕（HDR 值，后期泛光会把它晕开）
+        c += vec3(1.0, 0.9, 0.72) * (pow(s, 900.0) * 40.0 * sunK + pow(s, 64.0) * 0.6 + pow(s, 8.0) * 0.15);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 16), mat);
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), mat);
 }
 const sky = makeSky(350);
 sky.renderOrder = -1;
 scene.add(sky);
 
-const hemi = new THREE.HemisphereLight(0xdfeaff, 0x5b5f52, 0.55);
+const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x7a6a58, 0.62);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
+const sun = new THREE.DirectionalLight(0xffe8c8, 2.9);
 sun.position.set(28, 50, 18);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -133,7 +154,7 @@ let envTex = null;
 if (!noWebGL) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.add(makeSky(10));
+  envScene.add(makeSky(10, false));
   envTex = pmrem.fromScene(envScene, 0.02).texture;
   scene.environment = envTex;
   pmrem.dispose();
@@ -157,6 +178,41 @@ function speckle(g, s, n, alpha, size = 3) {
     const r = Math.random() * size + 0.5;
     g.fillRect(Math.random() * s, Math.random() * s, r, r);
   }
+}
+
+// 由颜色贴图的明暗生成法线贴图：凹缝、颗粒、木纹都有立体感，配合低角度阳光很明显
+function normalFrom(tex, strength = 2, invert = false) {
+  const src = tex.image;
+  const s = src.width;
+  const data = src.getContext('2d').getImageData(0, 0, s, s).data;
+  const hgt = new Float32Array(s * s);
+  for (let i = 0; i < s * s; i++) {
+    const l = (data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11) / 255;
+    hgt[i] = invert ? 1 - l : l;
+  }
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  const out = g.createImageData(s, s);
+  const at = (x, y) => hgt[((y + s) % s) * s + ((x + s) % s)];
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const o = (y * s + x) * 4;
+      out.data[o] = (-dx / len * 0.5 + 0.5) * 255;
+      out.data[o + 1] = (dy / len * 0.5 + 0.5) * 255;
+      out.data[o + 2] = (1 / len * 0.5 + 0.5) * 255;
+      out.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.copy(tex.repeat);
+  t.anisotropy = tex.anisotropy;
+  return t;
 }
 
 // 地面：2×2 米的水泥地砖，每块颜色略有差别
@@ -238,23 +294,29 @@ const crateTex = canvasTex(256, (g, s) => {
 
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(ARENA * 2, ARENA * 2),
-  new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.92, envMapIntensity: 0.4 }),
+  new THREE.MeshStandardMaterial({
+    map: floorTex, normalMap: noWebGL ? null : normalFrom(floorTex, 3), normalScale: new THREE.Vector2(1, 1),
+    roughness: 0.86, envMapIntensity: 0.55,
+  }),
 );
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
+const concreteNormal = noWebGL ? null : normalFrom(concreteTex, 4);
+const crateNormal = noWebGL ? null : normalFrom(crateTex, 2.5);
 const wallMat = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({
-  color, map: concreteTex, roughness, vertexColors: true, envMapIntensity: 0.45,
+  color, map: concreteTex, normalMap: concreteNormal, roughness, vertexColors: true, envMapIntensity: 0.55,
 });
 const MATS = {
   wall: wallMat(0x5d6878),
   platform: wallMat(0xece6da, 0.8),
   cover: wallMat(0x4f86c6, 0.7),
   pillar: wallMat(0xd95d39, 0.75),
-  crate: new THREE.MeshStandardMaterial({ map: crateTex, roughness: 0.85, vertexColors: true, envMapIntensity: 0.35 }),
+  crate: new THREE.MeshStandardMaterial({ map: crateTex, normalMap: crateNormal, roughness: 0.8, vertexColors: true, envMapIntensity: 0.4 }),
 };
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 });
+const FOG = scene.fog;
 
 // 方块的 UV 按世界坐标铺（墙面纹理不会被拉伸），顶点颜色做贴地处的“环境光遮蔽”暗角
 function worldBox(bx) {
@@ -327,14 +389,23 @@ for (const bx of BOXES) {
 
 // 画质：低 / 中 / 高
 const QUALITY = {
-  low: { ratio: 0.8, shadow: 0 },
-  mid: { ratio: 1.25, shadow: 2048 },
-  high: { ratio: 2, shadow: 4096 },
+  low: { ratio: 0.8, shadow: 0, post: false },
+  mid: { ratio: 1.25, shadow: 2048, post: true, aoSamples: 8 },
+  high: { ratio: 2, shadow: 4096, post: true, aoSamples: 14 },
 };
+// 中/高画质走后期管线：SSAO、泛光、大气雾、调色；低画质保持原来的直接渲染
+const post = new PostFX(renderer);
+post.sunDir.copy(SUN_DIR);
+post.fogColor.set(HORIZON);
 function applyQuality(q) {
   const cfg = QUALITY[q] || QUALITY.high;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, cfg.ratio));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  const usePost = cfg.post && !noWebGL;
+  post.configure({ enabled: usePost, ao: true, aoSamples: cfg.aoSamples });
+  scene.fog = usePost ? null : FOG; // 后期里有更真实的高度雾
+  edgeMat.visible = !usePost; // 有 AO 时不需要描边
+  renderer.toneMappingExposure = usePost ? 1.0 : 1.05;
   const wantShadow = cfg.shadow > 0;
   if (renderer.shadowMap.enabled !== wantShadow) {
     renderer.shadowMap.enabled = wantShadow;
@@ -1416,7 +1487,7 @@ if (noWebGL) {
   setStatus('你的浏览器没有开启 WebGL（3D 显示），玩不了。试试换 Chrome / Edge，或在设置里打开“硬件加速”。', true);
   if (!LOCAL) $('play').disabled = true;
 }
-if (LOCAL) window.__fps = { viewmodels, knifeModels, KNIFE_POSE, poseKnife, me, remotes, info, onMessage, send, tryFire, meleeAttack, switchSlot, startInspect, autoAim, curWeaponId, loadout, choose, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
+if (LOCAL) window.__fps = { post, viewmodels, knifeModels, KNIFE_POSE, poseKnife, me, remotes, info, onMessage, send, tryFire, meleeAttack, switchSlot, startInspect, autoAim, curWeaponId, loadout, choose, camera, physics, currentSpread, keys, setLocked(v) { locked = v; }, get ws() { return ws; } };
 
 let quality = store.get('fps.quality') || 'high';
 if (!QUALITY[quality]) quality = 'high';
@@ -1899,10 +1970,7 @@ function frame(now) {
 
   sky.position.copy(camera.position);
   updateEffects(now);
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.clearDepth();
-  renderer.render(gunScene, gunCamera);
+  post.render(scene, camera, gunScene, gunCamera, now);
 }
 requestAnimationFrame(frame);
 

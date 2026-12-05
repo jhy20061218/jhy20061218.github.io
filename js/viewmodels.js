@@ -139,10 +139,12 @@ const GUN_BUILDERS = {
 
 // ---------- 手 ----------
 // 握拳的手套：被握的柄沿局部 Y 轴穿过原点；手背朝 +X，手指从 -Z 绕过去，手腕在 +Z
+// 半指战术手套：手掌、手背和第一节手指是皮革，后两节手指露出皮肤
 const HAND = {
-  glove: new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.85 }),
-  knuckle: new THREE.MeshStandardMaterial({ color: 0x1f2227, roughness: 0.8 }),
-  pad: new THREE.MeshStandardMaterial({ color: 0x4a4f58, roughness: 0.9 }),
+  glove: new THREE.MeshStandardMaterial({ color: 0x3b342e, roughness: 0.72 }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xc28a68, roughness: 0.6 }),
+  knuckle: new THREE.MeshStandardMaterial({ color: 0x24211f, roughness: 0.6 }),
+  pad: new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.55 }),
   sleeve: new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.95 }),
   cuff: new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 }),
 };
@@ -150,18 +152,43 @@ const HAND = {
 // 手指是三节关节，可以握拳也可以张开（转刀时张开手，让刀从手旁边转过去，不会穿模）
 // 三节加起来要能绕柄大半圈，指尖回到掌心，柄才是被“握在里面”的
 const PHALANX = [0.042, 0.031, 0.024];
+
+// 圆角的“块”：超椭球（e 越小越方），taper 让 +Z 那头变窄，arch 让 +X 面拱起来（手背的弧度）
+function slab(hx, hy, hz, { e = 0.4, taper = 0, arch = 0 } = {}) {
+  const geo = new THREE.SphereGeometry(1, 24, 18);
+  const p = geo.attributes.position;
+  const f = (v) => Math.sign(v) * Math.abs(v) ** e;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const k = 1 - taper * (f(z) * 0.5 + 0.5);
+    let X = f(x) * hx;
+    const Y = f(y) * hy * k;
+    if (X > 0) X += arch * (1 - Math.min(1, Math.abs(f(y)) ** 2));
+    p.setXYZ(i, X, Y, f(z) * hz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 const OPEN_CURL = [0.05, 0.05, 0.03];
-export function buildFist(r = 0.016) {
+// tilt：手掌连同手腕绕 X 轴往小指那侧斜过去。真人握刀时刀柄是斜着穿过手心的（从食指根到小鱼际），
+// 再加上手腕上翘，刀柄和前臂的夹角大约 120°，而不是 90°
+export function buildFist(r = 0.016, { tilt = 0 } = {}) {
   const g = new THREE.Group();
-  // 手掌 + 手背
-  const back = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), HAND.glove);
-  back.scale.set(0.016, 0.04, 0.036);
-  back.position.set(r + 0.006, -0.002, 0.022);
-  g.add(back);
-  const pad = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), HAND.pad); // 手背护垫
-  pad.scale.set(0.008, 0.032, 0.026);
-  pad.position.set(r + 0.02, 0, 0.022);
-  g.add(pad);
+  const palmG = new THREE.Group();
+  palmG.rotation.x = tilt;
+  g.add(palmG);
+  // 手掌：扁平、圆角、往手腕方向收窄，手背微微拱起
+  const back = new THREE.Mesh(slab(0.0135, 0.04, 0.04, { e: 0.42, taper: 0.2, arch: 0.004 }), HAND.glove);
+  back.position.set(r + 0.009, -0.002, 0.027);
+  back.rotation.y = -0.12; // 指根那头往掌心收
+  palmG.add(back);
+  // 手背上的硬质护指（战术手套）
+  const pad = new THREE.Mesh(slab(0.004, 0.034, 0.011, { e: 0.35, arch: 0.002 }), HAND.pad);
+  pad.position.set(r + 0.022, 0, 0.004);
+  pad.rotation.y = -0.35;
+  palmG.add(pad);
   // 四根手指（食指在 +Y）。关节绕局部 Y 轴弯，正角度往掌心（-X）弯。
   // 每根手指长短粗细不一样，指根（掌指关节）也不在一条直线上：中指最长，小指最短、指根更靠后
   const FINGERS = [
@@ -191,7 +218,7 @@ export function buildFist(r = 0.016) {
       const geo = new THREE.CapsuleGeometry(tj, L, 4, 8);
       geo.rotateX(-Math.PI / 2);
       geo.translate(0, 0, -L / 2);
-      const seg = new THREE.Mesh(geo, HAND.glove);
+      const seg = new THREE.Mesh(geo, j === 0 ? HAND.glove : HAND.skin);
       seg.scale.set(0.9, 1.08, 1); // 手指横截面略扁
       joint.add(seg);
       joints.push(joint);
@@ -209,24 +236,26 @@ export function buildFist(r = 0.016) {
   const thumbSeg = [0.034, 0.03].map((L, i) => {
     const geo = new THREE.CapsuleGeometry(i ? 0.0088 : 0.0105, L, 4, 8);
     geo.translate(0, L / 2, 0);
-    const m = new THREE.Mesh(geo, HAND.glove);
+    const m = new THREE.Mesh(geo, i ? HAND.skin : HAND.glove);
     m.userData.L = L;
     g.add(m);
     return m;
   });
   const TF = [new THREE.Vector3(-0.016, 0.03, 0.036), new THREE.Vector3(-0.044, 0.034, 0.006), new THREE.Vector3(-0.036, 0.017, -0.026)];
   const TO = [new THREE.Vector3(0.01, 0.028, 0.034), new THREE.Vector3(r + 0.012, 0.055, 0.022), new THREE.Vector3(r + 0.012, 0.082, 0.01)];
+  TF[0].applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
+  TO[0].applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
   const tp = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const tdir = new THREE.Vector3();
   const UPV = new THREE.Vector3(0, 1, 0);
   // 手腕（前臂从这里接出去）
   const wrist = new THREE.Object3D();
   wrist.position.set(r + 0.004, -0.006, 0.056);
-  g.add(wrist);
-  const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 10), HAND.glove);
-  cuff.scale.set(0.85, 1, 0.8);
-  cuff.position.copy(wrist.position).add(new THREE.Vector3(0.006, 0, -0.01));
-  g.add(cuff);
+  palmG.add(wrist);
+  // 手腕：比前臂扁，左右宽、前后薄，从手掌平滑过渡过去
+  const cuff = new THREE.Mesh(slab(0.0155, 0.029, 0.022, { e: 0.6 }), HAND.glove);
+  cuff.position.copy(wrist.position).add(new THREE.Vector3(0.004, 0.002, -0.006));
+  palmG.add(cuff);
   g.userData.wrist = wrist;
   // c = 1 握拳，0 张开
   g.userData.setCurl = (c) => {
@@ -575,13 +604,26 @@ function loadExternalKnife(type, ss, vm) {
 
 // 每种刀的握持姿势（mount 的旋转，'YXZ'）和腰间位置。手和刀一起转，前臂自动接到画面外
 // flip：反手握（刀身从小指那头伸出来）
+// 正手：blade 是刀尖方向，arm 是手腕到手肘的方向（都在武器局部空间），据此算出整只手的朝向
+const FWD = { blade: [-0.3, 0.62, -0.72], arm: [0.3, -0.5, 0.8], rest: [0.2, -0.17, -0.38] };
 export const KNIFE_POSE = {
-  forward: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  forward: { ...FWD },
   reverse: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
-  butterfly: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  butterfly: { ...FWD },
   karambit: { rot: [2.4, 0.4, 0], rest: [0.2, -0.08, -0.4], flip: true },
-  kabar: { rot: [0.35, 0.25, 0.5], rest: [0.2, -0.17, -0.38] },
+  kabar: { ...FWD },
 };
+const KNIFE_TILT = 0.5;
+function poseQuat(p) {
+  const y = new THREE.Vector3(...p.blade).normalize();
+  const e = new THREE.Vector3(...p.arm).normalize();
+  // 手的手腕方向是 (0, -sin t, cos t)：z = (e + sin t·y) / cos t，再和 y 正交
+  const z = e.addScaledVector(y, Math.sin(KNIFE_TILT));
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  // mount 空间里：手背 = +X，拇指（刀尖）= -Z，手腕 = +Y
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, z, y.clone().negate()));
+}
 
 // 刀形空间里刀柄中心的位置（拳头握在这里）
 const HANDLE_C = [-0.055, 0.013, 0];
@@ -609,7 +651,8 @@ function showcaseQuat(flipped) {
 
 export function poseKnife(vm) {
   const p = KNIFE_POSE[vm.type];
-  vm.mount.rotation.set(...p.rot, 'YXZ');
+  if (p.blade) vm.mount.quaternion.copy(poseQuat(p));
+  else vm.mount.rotation.set(...p.rot, 'YXZ');
   vm.qPose = vm.mount.quaternion.clone();
   vm.qShow = showcaseQuat(!!p.flip);
   vm.rest.set(...p.rest);
@@ -654,7 +697,7 @@ export function buildKnife(type) {
   const handOrient = new THREE.Group();
   handOrient.rotation.y = Math.PI / 2;
   mount.add(handOrient);
-  const fist = buildFist(0.015);
+  const fist = buildFist(0.015, { tilt: KNIFE_TILT });
   placeFist(fist, [0, 0, 0], [1, 0, 0], [0, 1, 0]);
   handOrient.add(fist);
   const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3(), spinTurns: SPIN[type].draw };
