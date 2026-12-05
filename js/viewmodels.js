@@ -832,7 +832,7 @@ function loadExternalKnife(type, ss, vm) {
     const c = box.getCenter(new THREE.Vector3());
     holder.position.set(-box.min.x - cfg.handle, 0.013 - c.y, -c.z);
     ss.add(holder);
-    centerHandle(ss);
+    fitHandle(vm, ss);
   });
 }
 
@@ -848,11 +848,21 @@ export const KNIFE_POSE = {
   kabar: { ...FWD },
 };
 const KNIFE_TILT = 0.5;
-function poseQuat(p) {
+// 每把刀的握法微调：tilt 手掌斜多少（刀柄短的要小一点，不然食指根顶到护手、掌根顶到柄尾），
+// shift 刀沿柄的方向挪多少（+ 往刀尖那头）。数值是用“手的顶点有多少落在刀里”的检测脚本搜出来的
+const KNIFE_FIT = {
+  forward: { tilt: 0.4, shift: 0.016 },
+  reverse: { tilt: 0.4, shift: 0 },
+  butterfly: { tilt: 0.15, shift: -0.008 },
+  karambit: { tilt: 0.3, shift: -0.006 },
+  kabar: { tilt: 0.4, shift: -0.006 },
+};
+const fitOf = (type) => KNIFE_FIT[type] || { tilt: KNIFE_TILT, shift: 0 };
+function poseQuat(p, tilt = KNIFE_TILT) {
   const y = new THREE.Vector3(...p.blade).normalize();
   const e = new THREE.Vector3(...p.arm).normalize();
   // 手的手腕方向是 (0, -sin t, cos t)：z = (e + sin t·y) / cos t，再和 y 正交
-  const z = e.addScaledVector(y, Math.sin(KNIFE_TILT));
+  const z = e.addScaledVector(y, Math.sin(tilt));
   z.addScaledVector(y, -z.dot(y)).normalize();
   const x = new THREE.Vector3().crossVectors(y, z);
   // mount 空间里：手背 = +X，拇指（刀尖）= -Z，手腕 = +Y
@@ -881,9 +891,28 @@ function centerHandle(ss) {
       z0 = Math.min(z0, _hv.z); z1 = Math.max(z1, _hv.z);
     }
   });
-  if (y0 > y1) return;
-  ss.position.y = -(y0 + y1) / 2;
-  ss.position.z = -(z0 + z1) / 2;
+  if (y0 > y1) return 0;
+  const cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  ss.position.y = -cy;
+  ss.position.z = -cz;
+  // 刀柄截面的外接圆半径：拳头按这个粗细握，手指才不会陷进刀柄
+  let rad = 0;
+  ss.traverse((o) => {
+    if (!o.isMesh) return;
+    _hm.multiplyMatrices(inv, o.matrixWorld);
+    const p = o.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      _hv.fromBufferAttribute(p, i).applyMatrix4(_hm);
+      if (_hv.x < -0.085 || _hv.x > -0.025) continue;
+      rad = Math.max(rad, Math.hypot(_hv.y - cy, _hv.z - cz));
+    }
+  });
+  return rad;
+}
+// 量刀柄、让手按刀柄的实际粗细重新握
+function fitHandle(vm, ss) {
+  const rad = centerHandle(ss);
+  if (rad > 0) vm.handR.userData.setGrip(rad + 0.001);
 }
 
 // 转刀时：手张开、往刀身平面外侧挪一点（at：手在刀形平面里的位置），刀在平面里转，不会穿过手
@@ -909,7 +938,7 @@ function showcaseQuat(flipped) {
 
 export function poseKnife(vm) {
   const p = KNIFE_POSE[vm.type];
-  if (p.blade) vm.mount.quaternion.copy(poseQuat(p));
+  if (p.blade) vm.mount.quaternion.copy(poseQuat(p, fitOf(vm.type).tilt));
   else vm.mount.rotation.set(...p.rot, 'YXZ');
   vm.qPose = vm.mount.quaternion.clone();
   vm.qShow = showcaseQuat(!!p.flip);
@@ -949,19 +978,19 @@ export function buildKnife(type) {
   if (KNIFE_POSE[type].flip) flip.rotation.y = Math.PI;
   orient.add(flip);
   const ss = new THREE.Group();
-  ss.position.set(-HANDLE_C[0], -HANDLE_C[1], 0); // 让刀柄中心落在原点（手心）
+  ss.position.set(-HANDLE_C[0] - fitOf(type).shift, -HANDLE_C[1], 0); // 让刀柄中心落在原点（手心）
   flip.add(ss);
   // 手不跟着检视转，单独挂在 mount 上
   const handOrient = new THREE.Group();
   handOrient.rotation.y = Math.PI / 2;
   mount.add(handOrient);
-  const fist = buildHand(0.015, { tilt: KNIFE_TILT });
+  const fist = buildHand(0.015, { tilt: fitOf(type).tilt });
   placeFist(fist, [0, 0, 0], [1, 0, 0], [0, 1, 0]);
   handOrient.add(fist);
   const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3(), spinTurns: SPIN[type].draw };
   poseKnife(vm);
   if (EXT_KNIVES[type]) loadExternalKnife(type, ss, vm);
-  else { Object.assign(vm, KNIFE_BUILDERS[type](ss)); centerHandle(ss); }
+  else { Object.assign(vm, KNIFE_BUILDERS[type](ss)); fitHandle(vm, ss); }
   return vm;
 }
 

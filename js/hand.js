@@ -176,7 +176,9 @@ const TO_FIST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 
 const AX = new THREE.Vector3(1, 0, 0); // 每节骨骼的弯曲轴（局部 X），负角度往掌心弯
 const OPEN = [0.12, 0.1, 0.06]; // 张开时每个关节的弯曲
 const SPREAD = { index: -0.05, middle: 0, ring: 0.06, pinky: 0.14 }; // 握拳时手指收拢（绕手背法线转）
-const FINGER_T = 0.0085; // 手指半厚
+// 这两个厚度是用“手的顶点有多少落进刀柄里”的检测脚本量出来的（比骨骼到皮肤的直观距离大，因为指腹、掌心的肉垫是鼓出来的）
+const FINGER_T = 0.0115; // 手指半厚（骨骼中心到掌侧皮肤）
+const PALM_T = 0.025; // 掌骨所在平面到掌心皮肤（大小鱼际肉垫）的距离
 const THUMB_OUT = 0.017; // 拇指压在手指外侧，离手指中心线多远
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -200,11 +202,19 @@ function solvePose(r, tilt) {
   const mk = bones.get('middle-finger-phalanx-proximal').getWorldPosition(new THREE.Vector3());
   const ik = bones.get('index-finger-phalanx-proximal').getWorldPosition(new THREE.Vector3());
   const pk = bones.get('pinky-finger-phalanx-proximal').getWorldPosition(new THREE.Vector3());
-  const handle = new THREE.Vector3(mk.x - (r + 0.0135), (ik.y + pk.y) / 2 - 0.006, mk.z - 0.002);
+  const handle = new THREE.Vector3(mk.x - (r + PALM_T), (ik.y + pk.y) / 2 - 0.006, mk.z - 0.002);
   holder.position.copy(handle).negate();
   holder.updateMatrixWorld(true);
   const R = r + FINGER_T;
-  const dist = (b) => { b.getWorldPosition(_v); return Math.hypot(_v.x, _v.z); };
+  // 一节手指（从这个关节到下一个关节的线段）离柄轴最近的距离。只看下一个关节不够：
+  // 柄细的时候，两个关节之间的直线会像弦一样往里凹，指节中间就陷进柄里了
+  const _s0 = new THREE.Vector3(), _s1 = new THREE.Vector3();
+  const segDist = (a, b) => {
+    a.getWorldPosition(_s0); b.getWorldPosition(_s1);
+    let m = Infinity;
+    for (let k = 1; k <= 10; k++) { _v.lerpVectors(_s0, _s1, k / 10); m = Math.min(m, Math.hypot(_v.x, _v.z)); }
+    return m;
+  };
   const angles = {};
   const rot0 = new Map(tpl.names.map((n) => [n, bones.get(n).quaternion.clone()]));
   // 每根手指：从指根开始，一节一节往掌心弯，直到下一节的关节刚好贴到柄上
@@ -218,11 +228,11 @@ function solvePose(r, tilt) {
       const bone = chain[j];
       const base = bone.quaternion.clone();
       const set = (t) => { bone.quaternion.copy(base).multiply(_q.setFromAxisAngle(AX, -t)); bone.updateMatrixWorld(true); };
-      const target = j === 2 ? R - 0.002 : R; // 指尖压进掌心一点
+      const target = R; // 指尖刚好贴住柄
       let lo = -0.2, hi = null, best = 0, bestD = 1e9;
       for (let t = -0.2; t <= 2.4; t += 0.02) {
         set(t);
-        const d = dist(chain[j + 1]) - target;
+        const d = segDist(bone, chain[j + 1]) - target;
         if (Math.abs(d) < bestD) { bestD = Math.abs(d); best = t; }
         if (d <= 0) { hi = t; break; }
         lo = t;
@@ -232,7 +242,7 @@ function solvePose(r, tilt) {
         for (let k = 0; k < 20; k++) {
           const mid = (lo + hi) / 2;
           set(mid);
-          if (dist(chain[j + 1]) - target > 0) lo = mid; else hi = mid;
+          if (segDist(bone, chain[j + 1]) - target > 0) lo = mid; else hi = mid;
         }
         t = (lo + hi) / 2;
       }
@@ -278,6 +288,10 @@ function solvePose(r, tilt) {
       b.updateMatrixWorld(true);
     }
   }
+  // 上面的 CCD 只管指尖到没到目标点，不管拇指中间那段从哪里穿过去（会穿过刀柄和食指根）。
+  // 这里再做一次带约束的优化：拇指每一段都必须离柄、离护手、离每一节手指至少一个“半径和”，
+  // 在满足约束的前提下让指尖尽量靠近目标（压在食指、中指中节的外侧）
+  tightenThumb(bones, tchain, r);
   angles.thumb = tchain.slice(0, 3).map((b) => b.quaternion.clone());
   const rest = new Map(rot0);
   const pose = { angles, rest, offset: holder.position.clone(), tiltQ: holder.quaternion.clone() };
@@ -285,9 +299,83 @@ function solvePose(r, tilt) {
   return pose;
 }
 
+// 拇指的胶囊近似半径（从近节到指尖逐渐变细，和模型的实际粗细差不多，略留余量）
+const THUMB_R = [0.0135, 0.0112, 0.0102, 0.0085]; // 掌骨段（大鱼际，最厚）、近节、远节、指尖
+const _p = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+const _line = new THREE.Line3();
+function tightenThumb(bones, tchain, r) {
+  // 手指（已经握好）的每一节，当成半径 FINGER_T 的胶囊
+  const segs = [];
+  for (const f of FINGERS) {
+    const P = PH.map((p) => bones.get(`${f}-finger-${p}`).getWorldPosition(new THREE.Vector3()));
+    for (let j = 0; j < 3; j++) segs.push([P[j], P[j + 1]]);
+  }
+  const iy = bones.get('index-finger-phalanx-proximal').getWorldPosition(new THREE.Vector3()).y;
+  // 指尖目标：食指、中指中节中点的中间，沿径向推到手指外表面再加一个拇指半径
+  const m = new THREE.Vector3();
+  for (const f of ['index', 'middle']) {
+    m.add(bones.get(`${f}-finger-phalanx-intermediate`).getWorldPosition(_a));
+    m.add(bones.get(`${f}-finger-phalanx-distal`).getWorldPosition(_a));
+  }
+  m.multiplyScalar(0.25);
+  const rad = Math.hypot(m.x, m.z);
+  const tgt = new THREE.Vector3(m.x, 0, m.z).setLength(rad + FINGER_T + THUMB_R[3] + 0.001).setY(m.y + 0.003);
+  const base = tchain.slice(0, 3).map((b) => b.quaternion.clone());
+  const params = [0, 0, 0, 0, 0];
+  const eu = new THREE.Euler();
+  const q = new THREE.Quaternion();
+  const apply = () => {
+    tchain[0].quaternion.copy(base[0]).multiply(q.setFromEuler(eu.set(params[0], params[1], params[2])));
+    tchain[1].quaternion.copy(base[1]).multiply(q.setFromAxisAngle(AX, -params[3]));
+    tchain[2].quaternion.copy(base[2]).multiply(q.setFromAxisAngle(AX, -params[4]));
+    tchain[0].updateMatrixWorld(true);
+  };
+  const cost = () => {
+    apply();
+    const J = [0, 1, 2, 3].map((j) => tchain[j].getWorldPosition(new THREE.Vector3()));
+    let e = J[3].distanceToSquared(tgt) / (0.005 * 0.005);
+    for (let s = 0; s < 3; s++) {
+      for (let k = 0; k <= 6; k++) {
+        const t = k / 6;
+        _p.lerpVectors(J[s], J[s + 1], t);
+        const rt = THREE.MathUtils.lerp(THUMB_R[s], THUMB_R[s + 1], t);
+        const radial = Math.hypot(_p.x, _p.z);
+        // 柄（沿 Y 的圆柱）
+        let d = r + rt + 0.0015 - radial;
+        if (d > 0) e += (d / 0.001) ** 2 * 5;
+        // 护手 / 刀身：在食指外侧再往上的地方，离柄要更远
+        if (_p.y > iy + FINGER_T) { d = 0.04 - radial; if (d > 0) e += (d / 0.001) ** 2 * 5; }
+        // 每一节手指
+        for (const [a, b] of segs) {
+          _line.set(a, b).closestPointToPoint(_p, true, _c);
+          d = FINGER_T + rt + 0.0008 - _c.distanceTo(_p);
+          if (d > 0) e += (d / 0.001) ** 2 * 5;
+        }
+      }
+    }
+    return e;
+  };
+  let best = cost();
+  for (const step of [0.4, 0.2, 0.1, 0.05, 0.025, 0.012, 0.006]) {
+    for (let loop = 0; loop < 30; loop++) {
+      let improved = false;
+      for (let i = 0; i < params.length; i++) {
+        for (const sgn of [1, -1]) {
+          params[i] += sgn * step;
+          const c = cost();
+          if (c < best) { best = c; improved = true; } else params[i] -= sgn * step;
+        }
+      }
+      if (!improved) break;
+    }
+  }
+  apply();
+  return best;
+}
+
 function populate(g) {
   const { r, tilt, left } = g.userData.opts;
-  const pose = solvePose(r, tilt);
+  let pose = solvePose(r, tilt);
   const { mesh, bones } = instance();
   const holder = new THREE.Group();
   holder.quaternion.copy(pose.tiltQ);
@@ -319,6 +407,13 @@ function populate(g) {
     }
     THUMB.slice(0, 3).forEach((n, j) => bones.get(n).quaternion.slerpQuaternions(thumbOpen[j], pose.angles.thumb[j], c));
   };
+  // 换一个粗细的柄（刀柄量出来以后调用）：重新算握姿
+  g.userData.regrip = () => {
+    pose = solvePose(g.userData.opts.r, tilt);
+    holder.quaternion.copy(pose.tiltQ);
+    holder.position.copy(pose.offset);
+    g.userData.apply(g.userData.curl);
+  };
   g.userData.apply(g.userData.curl);
 }
 
@@ -332,6 +427,12 @@ export function buildHand(r = 0.016, { tilt = 0, left = false } = {}) {
   wrist.position.set(r + 0.004, -0.006, 0.07);
   g.add(wrist);
   g.userData.wrist = wrist;
+  // 柄的半径变了（比如刀柄量出来比默认的粗）：按新半径重新握
+  g.userData.setGrip = (r2) => {
+    if (Math.abs(r2 - g.userData.opts.r) < 1e-4) return;
+    g.userData.opts.r = r2;
+    if (g.userData.regrip) g.userData.regrip();
+  };
   g.userData.setCurl = (c) => {
     g.userData.curl = c;
     if (g.userData.apply) g.userData.apply(c);
