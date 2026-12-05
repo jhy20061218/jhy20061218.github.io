@@ -19,6 +19,9 @@
 | `js/character.js` | 其他玩家的人物模型（IK 摆手脚），走路/蹲/跳/开枪/换弹/挥刀/切枪/倒地动作 |
 | `js/post.js` | 后期处理：SSAO 环境光遮蔽、泛光、高度雾/大气散射、ACES 色调映射与调色、暗角、胶片颗粒（中/高画质开启） |
 | `assets/models/` | 网上下载的刀模型（见下方署名） |
+| `assets/hands/` | 第一人称的蒙皮手模型（见下方署名） |
+| `assets/tex/`、`assets/hdri/` | 地图的 PBR 贴图（颜色/法线/粗糙度）和 HDR 天空（见下方署名） |
+| `js/hand.js` | 第一人称的手：加载蒙皮手模型，细分让轮廓变圆，按柄的粗细自动算出每个指关节的弯曲角度 |
 | `js/vendor/GLTFLoader.js` | three.js 的 glTF 加载器（r160，加载上面的模型） |
 | `js/audio.js` | WebAudio 合成音效 |
 | `js/vendor/three.module.min.js` | three.js r160 |
@@ -53,3 +56,5 @@ git checkout backup-site-2026-12-01
 ## 模型署名
 
 - [KA-BAR](https://poly.pizza/m/bAaO335d6A) by Pichuliru，CC0，来自 Poly Pizza（换了材质）
+- 手模型：[WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) 的 generic-hand，MIT 协议，Copyright (c) 2019 Amazon（协议全文见 `assets/hands/LICENSE.md`；做了细分、重新上色和摆姿势）
+- 贴图和 HDR 天空来自 [Poly Haven](https://polyhaven.com)，CC0：concrete_floor_worn_001、concrete_wall_008、concrete_floor_02、concrete_wall_004、red_brick_03、weathered_brown_planks、kloofendal_48d_partly_cloudy_puresky

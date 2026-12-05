@@ -1,10 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=15';
-import * as sfx from './audio.js?v=15';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=15';
-import { Character } from './character.js?v=15';
-import { PostFX } from './post.js?v=15';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=15';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=16';
+import * as sfx from './audio.js?v=16';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=16';
+import { Character } from './character.js?v=16';
+import { PostFX } from './post.js?v=16';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=16';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -158,6 +158,79 @@ if (!noWebGL) {
   envTex = pmrem.fromScene(envScene, 0.02).texture;
   scene.environment = envTex;
   pmrem.dispose();
+}
+
+// 真实天空的 HDR 全景（Poly Haven，CC0）做环境光和反射：金属、湿润表面上能看到真实的天空和云。
+// 背景还是用上面的程序天空（更清晰），HDR 只用来照明。.hdr 是 RGBE 格式，这里自己解析
+function parseRGBE(buf) {
+  const b = new Uint8Array(buf);
+  let p = 0;
+  const line = () => { let s = ''; while (p < b.length && b[p] !== 10) s += String.fromCharCode(b[p++]); p++; return s; };
+  if (!line().startsWith('#?')) throw new Error('not RGBE');
+  for (let l = line(); l !== ''; l = line()) { if (p >= b.length) throw new Error('bad header'); }
+  const m = /-Y (\d+) \+X (\d+)/.exec(line());
+  if (!m) throw new Error('bad size');
+  const h = +m[1], w = +m[2];
+  const out = new Float32Array(w * h * 4);
+  const row = new Uint8Array(w * 4);
+  for (let y = 0; y < h; y++) {
+    if (b[p] === 2 && b[p + 1] === 2 && ((b[p + 2] << 8) | b[p + 3]) === w) {
+      p += 4; // 新式按通道的行程编码
+      for (let c = 0; c < 4; c++) {
+        for (let x = 0; x < w;) {
+          let n = b[p++];
+          if (n > 128) { n -= 128; const v = b[p++]; while (n--) row[(x++) * 4 + c] = v; }
+          else while (n--) row[(x++) * 4 + c] = b[p++];
+        }
+      }
+    } else { row.set(b.subarray(p, p + w * 4)); p += w * 4; }
+    for (let x = 0; x < w; x++) {
+      const e = row[x * 4 + 3];
+      const f = e ? 2 ** (e - 136) : 0;
+      const o = ((h - 1 - y) * w + x) * 4; // 第一行是最上面；纹理第一行是最下面
+      out[o] = row[x * 4] * f; out[o + 1] = row[x * 4 + 1] * f; out[o + 2] = row[x * 4 + 2] * f; out[o + 3] = 1;
+    }
+  }
+  return { w, h, data: out };
+}
+function loadHDREnv(url, onEnv) {
+  fetch(url).then((r) => r.arrayBuffer()).then((buf) => {
+    const { w, h, data } = parseRGBE(buf);
+    // 把全景转一下，让 HDR 里的太阳和场景里的太阳在同一个方位
+    let best = 0, bx = 0, sum = 0, wsum = 0;
+    for (let y = 0; y < h; y++) {
+      const cw = Math.cos(((y + 0.5) / h - 0.5) * Math.PI);
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
+        const L = data[o] * 0.2126 + data[o + 1] * 0.7152 + data[o + 2] * 0.0722;
+        if (L > best) { best = L; bx = x; }
+        sum += Math.min(L, 4) * cw; wsum += cw;
+      }
+    }
+    const want = Math.atan2(SUN_DIR.z, SUN_DIR.x) / (Math.PI * 2) + 0.5;
+    const shift = Math.round((want - (bx + 0.5) / w) * w);
+    // 亮度归一到和程序天空差不多，太阳本体压低（直射光已经由平行光负责，避免重复）
+    const k = 0.35 / (sum / wsum);
+    const half = new Uint16Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const src = (y * w + x) * 4;
+        const dst = (y * w + (((x + shift) % w) + w) % w) * 4;
+        for (let c = 0; c < 3; c++) half[dst + c] = THREE.DataUtils.toHalfFloat(Math.min(data[src + c] * k, 6));
+        half[dst + 3] = THREE.DataUtils.toHalfFloat(1);
+      }
+    }
+    const tex = new THREE.DataTexture(half, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.colorSpace = THREE.LinearSRGBColorSpace;
+    tex.magFilter = tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    const pm = new THREE.PMREMGenerator(renderer);
+    const env = pm.fromEquirectangular(tex).texture;
+    pm.dispose();
+    tex.dispose();
+    onEnv(env);
+  }).catch((e) => console.warn('HDR 环境贴图加载失败', e));
 }
 
 function canvasTex(size, draw, repeat = 1) {
@@ -316,6 +389,38 @@ const MATS = {
   pillar: wallMat(0xa2593a, 0.8),
   crate: new THREE.MeshStandardMaterial({ map: crateTex, normalMap: crateNormal, roughness: 0.8, vertexColors: true, envMapIntensity: 0.4 }),
 };
+// 真实扫描的 PBR 贴图（Poly Haven，CC0）：颜色、法线、粗糙度三张一组。
+// 贴图加载完之前先用上面程序生成的贴图，加载完再换上，不会出现一瞬间的黑面。
+// 方块的 UV 是“世界坐标 / 2 米”，所以 repeat = 2 / 贴图对应的实际尺寸（米）
+const texLoader = new THREE.TextureLoader();
+function applyPBR(mat, id, meters, { color = 0xffffff, roughness = 1, normal = 1, repeat = 2 / meters } = {}) {
+  if (noWebGL) return;
+  const set = {};
+  let n = 0;
+  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  for (const [key, suffix] of [['map', 'diff'], ['normalMap', 'nor_gl'], ['roughnessMap', 'rough']]) {
+    set[key] = texLoader.load(`assets/tex/${id}_${suffix}_1k.jpg`, () => {
+      if (++n < 3) return;
+      Object.assign(mat, set);
+      mat.color.set(color);
+      mat.roughness = roughness;
+      mat.normalScale.set(normal, normal);
+      mat.needsUpdate = true;
+    });
+    const t = set[key];
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
+    t.anisotropy = aniso;
+    if (key === 'map') t.colorSpace = THREE.SRGBColorSpace;
+  }
+}
+applyPBR(floor.material, 'concrete_floor_worn_001', 2, { repeat: ARENA, color: 0xd8d8d8 });
+applyPBR(MATS.wall, 'concrete_wall_008', 2.5, { color: 0xf2efe8 });
+applyPBR(MATS.platform, 'concrete_floor_02', 2, { color: 0xe6e2da });
+applyPBR(MATS.cover, 'concrete_wall_004', 1.2, { color: 0xdfe6dc });
+applyPBR(MATS.pillar, 'red_brick_03', 1, { normal: 1.2 });
+applyPBR(MATS.crate, 'weathered_brown_planks', 1, { repeat: 1 });
+
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 });
 const FOG = scene.fog;
 
@@ -422,6 +527,14 @@ function applyQuality(q) {
 const gunScene = new THREE.Scene();
 const gunCamera = new THREE.PerspectiveCamera(60, camera.aspect, 0.01, 10);
 gunScene.environment = envTex;
+if (!noWebGL) {
+  loadHDREnv('assets/hdri/sky_1k.hdr', (env) => {
+    if (envTex) envTex.dispose();
+    envTex = env;
+    scene.environment = env;
+    gunScene.environment = env;
+  });
+}
 gunScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.9));
 const gunSun = new THREE.DirectionalLight(0xfff0d8, 1.6);
 gunSun.position.set(1, 2, 1);
