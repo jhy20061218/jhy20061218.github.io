@@ -1,11 +1,11 @@
 import * as THREE from './vendor/three.module.min.js';
-import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=20';
-import * as sfx from './audio.js?v=20';
-import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=20';
-import { Character } from './character.js?v=20';
-import { PostFX } from './post.js?v=20';
-import { buildProp, PROP_KINDS } from './props.js?v=20';
-import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=20';
+import { BOXES, ARENA, rayBox, rayMap } from './map.js?v=21';
+import * as sfx from './audio.js?v=21';
+import { WEAPON_STATS, PRIMARIES, SECONDARIES, KNIVES } from './weapon-stats.js?v=21';
+import { Character } from './character.js?v=21';
+import { PostFX } from './post.js?v=21';
+import { buildProp, PROP_KINDS } from './props.js?v=21';
+import { buildGun, buildKnife, applyInspect, applyKnifeDraw, resetInspect, applyMelee, applyDraw, applyReload, applyAction, setReloadParts, createArms, KNIFE_POSE, poseKnife, INSPECT_MS } from './viewmodels.js?v=21';
 
 // ---------- 配置 ----------
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);

@@ -2,7 +2,7 @@
 // 约定：模型局部坐标 -Z 朝前，原点大致在握把处。
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { buildHand } from './hand.js?v=20';
+import { buildHand } from './hand.js?v=21';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------- 材质 ----------
@@ -1110,7 +1110,7 @@ export function buildKnife(type) {
   const handOrient = new THREE.Group();
   handOrient.rotation.y = Math.PI / 2;
   mount.add(handOrient);
-  const fist = buildHand(0.015, { tilt: fitOf(type).tilt });
+  const fist = buildHand(0.015, { tilt: fitOf(type).tilt, wrap: true });
   placeFist(fist, [0, 0, 0], [1, 0, 0], [0, 1, 0]);
   handOrient.add(fist);
   const vm = { id: 'knife', type, kind: 'knife', group, mount, knife: twirl, handR: fist, rest: new THREE.Vector3(), spinTurns: SPIN[type].draw };
