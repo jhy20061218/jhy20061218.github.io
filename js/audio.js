@@ -199,13 +199,15 @@ async function renderStep(clips, sr) {
   const len = Math.floor(sr * 0.42);
   const oc = new OfflineAudioContext(1, len, sr);
   const bus = oc.createGain();
-  const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 55;
-  const low = oc.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 150; low.gain.value = 7;
-  const pres = oc.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2800; pres.Q.value = 0.9; pres.gain.value = 4;
-  const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9500;
+  // 音色往“沉”调：200~300Hz 的“咚”加厚（笔记本、耳机也听得到），2~5kHz 的“嗒”压一点，高频收掉
+  const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 45;
+  const low = oc.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 110; low.gain.value = 4;
+  const body = oc.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 240; body.Q.value = 1; body.gain.value = 6;
+  const pres = oc.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 3200; pres.Q.value = 0.8; pres.gain.value = -1.5;
+  const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
   const comp = oc.createDynamicsCompressor();
   comp.threshold.value = -20; comp.knee.value = 6; comp.ratio.value = 5; comp.attack.value = 0.001; comp.release.value = 0.09;
-  bus.connect(hp).connect(low).connect(pres).connect(lp).connect(comp);
+  bus.connect(hp).connect(low).connect(body).connect(pres).connect(lp).connect(comp);
   comp.connect(oc.destination);
   const conv = oc.createConvolver();
   conv.normalize = false;
@@ -225,15 +227,26 @@ async function renderStep(clips, sr) {
   };
   const t0 = 0.004;
   const toe = t0 + 0.04 + Math.random() * 0.045;
-  play(clips[a], t0, 0.8 + Math.random() * 0.08, 1); // 鞋跟
-  play(clips[b], toe, 0.95 + Math.random() * 0.12, 0.38 + Math.random() * 0.2); // 鞋尖
+  play(clips[a], t0, 0.66 + Math.random() * 0.07, 1); // 鞋跟：音高压低，更沉
+  play(clips[b], toe, 0.84 + Math.random() * 0.1, 0.3 + Math.random() * 0.15); // 鞋尖
+  // 体重落地的“咚”：160Hz 往下滑到 70Hz 的短正弦，60 毫秒衰减完
+  const th = oc.createOscillator();
+  th.frequency.setValueAtTime(150 + Math.random() * 25, t0);
+  th.frequency.exponentialRampToValueAtTime(70, t0 + 0.07);
+  const tg = oc.createGain();
+  tg.gain.setValueAtTime(0.0001, t0);
+  tg.gain.exponentialRampToValueAtTime(0.55, t0 + 0.004);
+  tg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
+  th.connect(tg).connect(bus);
+  th.start(t0);
+  th.stop(t0 + 0.09);
   // 砂砾摩擦：鞋尖落地时一小段带通噪声
   const n = oc.createBuffer(1, Math.floor(sr * 0.08), sr);
   const nd = n.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sr * 0.018)) * (Math.random() < 0.3 ? 1.6 : 0.6);
   const ns = oc.createBufferSource(); ns.buffer = n;
   const bp = oc.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2200 + Math.random() * 1200; bp.Q.value = 0.8;
-  const ng = oc.createGain(); ng.gain.value = 0.07 + Math.random() * 0.05;
+  const ng = oc.createGain(); ng.gain.value = 0.035 + Math.random() * 0.025;
   ns.connect(bp).connect(ng).connect(bus);
   ns.start(toe - 0.005);
 
@@ -244,7 +257,7 @@ async function renderStep(clips, sr) {
   for (let i = 0; i < d.length; i++) { peak = Math.max(peak, Math.abs(d[i])); e += d[i] * d[i]; }
   const rms = Math.sqrt(e / d.length);
   if (peak > 0) {
-    const k = Math.min(0.95 / peak, 0.13 / rms);
+    const k = Math.min(0.95 / peak, 0.14 / rms);
     for (let i = 0; i < d.length; i++) d[i] *= k;
   }
   return out;
