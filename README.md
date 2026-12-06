@@ -58,3 +58,4 @@ git checkout backup-site-2026-12-01
 - [KA-BAR](https://poly.pizza/m/bAaO335d6A) by Pichuliru，CC0，来自 Poly Pizza（换了材质）
 - 手模型：[WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) 的 generic-hand，MIT 协议，Copyright (c) 2019 Amazon（协议全文见 `assets/hands/LICENSE.md`；做了细分、重新上色和摆姿势）
 - 贴图和 HDR 天空来自 [Poly Haven](https://polyhaven.com)，CC0：concrete_floor_worn_001、concrete_wall_008、concrete_floor_02、red_brick_03、weathered_brown_planks、kloofendal_48d_partly_cloudy_puresky
+- 脚步声录音来自 Kenney 的 [Impact Sounds](https://kenney.nl/assets/impact-sounds)（footstep_concrete_000～004），CC0，在游戏里拼成鞋跟 + 鞋尖并加了 EQ、压缩和短混响

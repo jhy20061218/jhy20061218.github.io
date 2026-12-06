@@ -1,4 +1,4 @@
-// 用 WebAudio 合成音效，不需要音频文件
+// 用 WebAudio 合成音效；脚步声用真实录音（Kenney Impact Sounds，CC0）再加工
 
 let ctx = null;
 let noise = null;
@@ -16,6 +16,7 @@ function ensure() {
     noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    loadSteps();
   }
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
@@ -176,16 +177,104 @@ function makeSteps() {
   return bufs;
 }
 
+// ---- 真实录音的脚步声（类似 CS:GO / Valorant 那种战术靴踩水泥地）----
+// 原始素材是 5 段很短（约 0.1 秒）的鞋底踩水泥地录音。每一步用两段拼起来：
+// 鞋跟（音高压低一点，更沉）+ 40~85 毫秒后的鞋尖（轻一些），再加一点砂砾摩擦声，
+// 经过低频加厚、中高频提亮、压缩，最后加一点水泥房间的短混响。预先渲染 10 种变化，播放时随机挑。
+const STEP_FILES = [0, 1, 2, 3, 4].map((i) => `assets/audio/footstep_concrete_00${i}.ogg`);
+let stepLoading = false;
+let synthBufs = null;
+
+function roomIR(oc, sr) {
+  // 短混响：几个早期反射 + 指数衰减的噪声尾巴（约 0.3 秒）
+  const len = Math.floor(sr * 0.32);
+  const ir = oc.createBuffer(1, len, sr);
+  const d = ir.getChannelData(0);
+  for (const [t, a] of [[0.011, 0.5], [0.019, 0.35], [0.027, 0.3], [0.041, 0.2]]) d[Math.floor(t * sr)] += a;
+  for (let i = 0; i < len; i++) d[i] += (Math.random() * 2 - 1) * 0.28 * Math.exp(-i / (sr * 0.07));
+  return ir;
+}
+
+async function renderStep(clips, sr) {
+  const len = Math.floor(sr * 0.42);
+  const oc = new OfflineAudioContext(1, len, sr);
+  const bus = oc.createGain();
+  const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 55;
+  const low = oc.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 150; low.gain.value = 7;
+  const pres = oc.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2800; pres.Q.value = 0.9; pres.gain.value = 4;
+  const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9500;
+  const comp = oc.createDynamicsCompressor();
+  comp.threshold.value = -20; comp.knee.value = 6; comp.ratio.value = 5; comp.attack.value = 0.001; comp.release.value = 0.09;
+  bus.connect(hp).connect(low).connect(pres).connect(lp).connect(comp);
+  comp.connect(oc.destination);
+  const conv = oc.createConvolver();
+  conv.normalize = false;
+  conv.buffer = roomIR(oc, sr);
+  const wet = oc.createGain(); wet.gain.value = 0.22;
+  comp.connect(conv).connect(wet).connect(oc.destination);
+
+  const a = Math.floor(Math.random() * clips.length);
+  const b = (a + 1 + Math.floor(Math.random() * (clips.length - 1))) % clips.length;
+  const play = (buf, at, rate, gain) => {
+    const s = oc.createBufferSource();
+    s.buffer = buf;
+    s.playbackRate.value = rate;
+    const g = oc.createGain(); g.gain.value = gain;
+    s.connect(g).connect(bus);
+    s.start(at);
+  };
+  const t0 = 0.004;
+  const toe = t0 + 0.04 + Math.random() * 0.045;
+  play(clips[a], t0, 0.8 + Math.random() * 0.08, 1); // 鞋跟
+  play(clips[b], toe, 0.95 + Math.random() * 0.12, 0.38 + Math.random() * 0.2); // 鞋尖
+  // 砂砾摩擦：鞋尖落地时一小段带通噪声
+  const n = oc.createBuffer(1, Math.floor(sr * 0.08), sr);
+  const nd = n.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sr * 0.018)) * (Math.random() < 0.3 ? 1.6 : 0.6);
+  const ns = oc.createBufferSource(); ns.buffer = n;
+  const bp = oc.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2200 + Math.random() * 1200; bp.Q.value = 0.8;
+  const ng = oc.createGain(); ng.gain.value = 0.07 + Math.random() * 0.05;
+  ns.connect(bp).connect(ng).connect(bus);
+  ns.start(toe - 0.005);
+
+  const out = await oc.startRendering();
+  const d = out.getChannelData(0);
+  // 按平均响度归一化（每一步一样响），同时峰值不超过 0.95
+  let peak = 0, e = 0;
+  for (let i = 0; i < d.length; i++) { peak = Math.max(peak, Math.abs(d[i])); e += d[i] * d[i]; }
+  const rms = Math.sqrt(e / d.length);
+  if (peak > 0) {
+    const k = Math.min(0.95 / peak, 0.13 / rms);
+    for (let i = 0; i < d.length; i++) d[i] *= k;
+  }
+  return out;
+}
+
+async function loadSteps() {
+  if (stepLoading || typeof OfflineAudioContext === 'undefined') return;
+  stepLoading = true;
+  try {
+    const clips = await Promise.all(STEP_FILES.map(async (u) => ctx.decodeAudioData(await (await fetch(u)).arrayBuffer())));
+    const bank = [];
+    for (let v = 0; v < 10; v++) bank.push(await renderStep(clips, ctx.sampleRate));
+    stepBufs = bank;
+    lastStep = -1;
+  } catch (e) {
+    console.warn('脚步声素材加载失败，改用合成的脚步声', e);
+  }
+}
+
 // vol: 0~1；pan: -1 左 ~ 1 右；muffle: 0~1，越远越闷
 export function step(vol = 0.5, pan = 0, muffle = 0) {
   if (!ensure() || vol <= 0.01) return;
-  if (!stepBufs) stepBufs = makeSteps();
-  let i = Math.floor(Math.random() * stepBufs.length);
-  if (i === lastStep) i = (i + 1) % stepBufs.length;
+  // 录音还没加载好（或浏览器不支持 ogg）时先用合成的
+  const bank = stepBufs || (synthBufs ||= makeSteps());
+  let i = Math.floor(Math.random() * bank.length);
+  if (i === lastStep) i = (i + 1) % bank.length;
   lastStep = i;
 
   const src = ctx.createBufferSource();
-  src.buffer = stepBufs[i];
+  src.buffer = bank[i];
   src.playbackRate.value = 0.93 + Math.random() * 0.14;
   const f = ctx.createBiquadFilter();
   f.type = 'lowpass';
